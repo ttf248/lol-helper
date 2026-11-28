@@ -17,10 +17,7 @@ import {
     modeForQueue,
     MatchModeKey,
 } from "@/recentMatch/utils/matchMode";
-import {
-    normalizeHistoryGame,
-    NormalizedHistoryGame,
-} from "@/recentMatch/utils/recentAnalytics";
+import { normalizeHistoryGame, NormalizedHistoryGame } from "@/recentMatch/utils/analysisHistory";
 import {
     HISTORY_CACHE_PAGE_SIZE,
     HISTORY_FRIEND_FALLBACK_LIMIT,

@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { NormalizedHistoryGame } from "./recentAnalytics";
+import type { NormalizedHistoryGame } from "./analysisHistory";
 import type {
   HistoryAnalysisSnapshot,
   HistoryResultFilter,

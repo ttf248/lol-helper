@@ -1,4 +1,4 @@
-import type { NormalizedHistoryGame } from "@/recentMatch/utils/recentAnalytics";
+import type { NormalizedHistoryGame } from "@/recentMatch/utils/analysisHistory";
 import { compareHistoryGameQuality } from "@/recentMatch/utils/historyData";
 
 export interface HistoryEvidenceSnapshot {

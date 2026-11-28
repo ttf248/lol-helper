@@ -11,14 +11,10 @@ import { Lru } from "@/utils/lru";
  * 未命中的玩家自动从 chip 集合中排除。
  */
 import type { PartyGroupAnalysis, RecentSumInfo } from "@/recentMatch/utils/queryTypes";
-import type { NormalizedHistoryGame } from "@/recentMatch/utils/recentAnalytics";
+import type { NormalizedHistoryGame } from "@/recentMatch/utils/analysisHistory";
 import { modeForQueue } from "@/recentMatch/utils/matchMode";
 import { getCachedTeamHistory } from "@/recentMatch/utils/databaseCache";
-import {
-  buildPartyGroupsStructure,
-  applyPartyGroupOverlay,
-  computePairCounts,
-} from "@/recentMatch/utils/recentAnalytics";
+import { buildPartyGroupsStructure, applyPartyGroupOverlay, computePairCounts } from "@/recentMatch/utils/playerAndPartyStats";
 import { selectPrimaryPartyGroups } from "@/recentMatch/utils/partyPresentation";
 import { logger } from "@/utils/logger";
 import type { SummonerDetailInfo } from "@/queryMatch/utils/MatchDetail";

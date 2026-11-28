@@ -1,12 +1,9 @@
 const { performance } = require('node:perf_hooks');
 const { createLoader } = require('../tests/load-ts.cjs');
-const file = 'src/recentMatch/utils/recentAnalytics.ts';
+const file = 'src/recentMatch/utils/teamAnalysis.ts';
 const api = createLoader({
   '@/utils/logger': { logger: { debug() {}, info() {}, warn() {} } },
-  '@/utils/lcuStatus': { lcuStatus: { connected: true } },
-  '@/main/utils/request': { canRefreshModeration: () => false },
-  '@/lcu/aboutMatch': {}, '@/main/views/record/blackList': {}, '@/recentMatch/utils/databaseCache': {},
-}, { [file]: ['applyTeamAnalysis'] })(file);
+})(file);
 
 for (const disjoint of [false, true]) {
   const players = Array.from({ length: 10 }, (_, i) => ({

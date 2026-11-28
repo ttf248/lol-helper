@@ -36,12 +36,9 @@ import {
     cacheChampionDetail,
     getCachedChampionDetail,
 } from "@/recentMatch/utils/databaseCache";
-import {
-    applyFastRecentAnalysis,
-    clearRecentAnalysisCache,
-    loadRecentTeamAnalysis,
-    RecentAnalysisProgress,
-} from "@/recentMatch/utils/recentAnalytics";
+import { applyFastRecentAnalysis } from "@/recentMatch/utils/playerAndPartyStats";
+import { clearRecentAnalysisCache, loadRecentTeamAnalysis } from "@/recentMatch/utils/recentAnalytics";
+import { RecentAnalysisProgress } from "@/recentMatch/utils/analysisHistory";
 import {
     HISTORY_FRIEND_FALLBACK_LIMIT,
     HISTORY_PANEL_PREVIEW_COUNT,

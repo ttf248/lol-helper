@@ -1,4 +1,4 @@
-import type { NormalizedHistoryGame } from "@/recentMatch/utils/recentAnalytics";
+import type { NormalizedHistoryGame } from "@/recentMatch/utils/analysisHistory";
 import type { PartyEvidence, RecentSumInfo } from "@/recentMatch/utils/queryTypes";
 import { findPlayerParticipant, isStrongPuuid } from "@/recentMatch/utils/participantLookup";
 import { historyGameQuality } from "@/recentMatch/utils/historyData";

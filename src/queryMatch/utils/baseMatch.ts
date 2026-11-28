@@ -15,10 +15,7 @@ import {
     getCachedHistoryPage,
     getCachedPlayerSummary,
 } from "@/recentMatch/utils/databaseCache";
-import {
-    normalizeHistoryGame,
-    NormalizedHistoryGame,
-} from "@/recentMatch/utils/recentAnalytics";
+import { normalizeHistoryGame, NormalizedHistoryGame } from "@/recentMatch/utils/analysisHistory";
 import {
     historyGameQuality,
     mergeHistoryGames as mergeNormalizedHistoryGames,

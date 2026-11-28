@@ -18,7 +18,8 @@ const fullGame = (gameId = 1, gameCreation = Date.now()) => ({
   })),
 });
 const analyticsPath = 'src/recentMatch/utils/recentAnalytics.ts';
-const makeAnalytics = (services = {}) => createLoader({
+const makeAnalytics = (services = {}) => {
+  const load = createLoader({
   '@/utils/logger': { logger: silentLogger },
   '@/utils/lcuStatus': { lcuStatus: { connected: true } },
   '@/main/utils/request': { canRefreshModeration: () => false },
@@ -26,8 +27,13 @@ const makeAnalytics = (services = {}) => createLoader({
   '@/main/views/record/blackList': { default: class {} },
   '@/recentMatch/utils/databaseCache': {},
   ...services,
-}, { [analyticsPath]: ['buildPartyGroupsStructure', 'buildCurrentTeamPartyGroups', 'buildCurrentMatchGame',
-  'buildNetworkAnalysis', 'buildOpponentStats', 'buildPlayerPartyGroups', 'applyPartyGroupOverlay', 'syncPlayerModeGames', 'getTeamPartyCoverage', 'applyTeamAnalysis', 'buildTeammateSynergy'] })(analyticsPath);
+}, {
+    'src/recentMatch/utils/teamAnalysis.ts': ['getTeamPartyCoverage'],
+    'src/recentMatch/utils/analysisSources.ts': ['syncPlayerModeGames'],
+  });
+  const module = name => load('src/recentMatch/utils/' + name + '.ts');
+  return { ...load(analyticsPath), ...module('playerAndPartyStats'), ...module('teamAnalysis'), ...module('analysisSources') };
+};
 const analytics = makeAnalytics();
 const scoring = createLoader({ '@/utils/logger': { logger: silentLogger } })('src/recentMatch/utils/partyScoring.ts');
 const { selectPartyGroups, selectPrimaryPartyGroups } = createLoader()('src/recentMatch/utils/partyPresentation.ts');

@@ -11,7 +11,7 @@ exports.createLoader = (mocks = {}, exposed = {}) => {
     if (cache.has(absolute)) return cache.get(absolute).exports;
     const module = { exports: {} };
     cache.set(absolute, module);
-    const names = exposed[file] || [];
+    const names = exposed[path.relative(root, absolute).split(path.sep).join('/')] || [];
     const source = fs.readFileSync(absolute, 'utf8') +
       (names.length ? `\nexport { ${names.join(',')} };` : '');
     const code = ts.transpileModule(source, { compilerOptions: {

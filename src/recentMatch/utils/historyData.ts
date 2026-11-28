@@ -1,7 +1,7 @@
 import type {
   HistoryCoverageInfo,
 } from "@/recentMatch/utils/queryTypes";
-import type { NormalizedHistoryGame } from "@/recentMatch/utils/recentAnalytics";
+import type { NormalizedHistoryGame } from "@/recentMatch/utils/analysisHistory";
 import { logger } from "@/utils/logger";
 import { isStrongPuuid } from "@/recentMatch/utils/participantLookup";
 import { modeForQueue } from "@/recentMatch/utils/matchMode";

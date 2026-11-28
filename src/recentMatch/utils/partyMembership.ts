@@ -1,4 +1,4 @@
-import type { NormalizedHistoryGame } from "@/recentMatch/utils/recentAnalytics";
+import type { NormalizedHistoryGame } from "@/recentMatch/utils/analysisHistory";
 import type { RecentSumInfo } from "@/recentMatch/utils/queryTypes";
 import { findPlayerParticipant } from "@/recentMatch/utils/participantLookup";
 
