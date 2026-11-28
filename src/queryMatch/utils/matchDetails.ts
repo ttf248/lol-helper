@@ -1,3 +1,5 @@
+import { lcuStatus } from "@/utils/lcuStatus";
+import { Lru } from "@/utils/lru";
 import {
     GameDetailedInfo,
     SummonerDetailInfo,
@@ -23,29 +25,7 @@ import { logger } from "@/utils/logger";
 import { getChampionImageUrl } from "@/utils/championImage";
 
 export default class MatchDetails {
-    // 同 gameId 详情请求的实例级缓存。MatchDetails 是 mainWindow
-    // 长期持有的单例，UI 翻页 / 切换分析面板会让同一局被反复请求，
-    // 命中后直接返回即可避免重复打 `/games/{gameId}`。
-    // Phase 5 后 value 同时携带来源，方便 instance-cache 命中也能报告
-    // 准确的数据来源（postgres / sgp-summary / lcu-game-detail）。
-    private detailCache = new Map<
-        number,
-        { info: ParticipantsInfo; source: MatchHistoryEndpoint }
-    >();
-    private team100Kills = 0;
-    private team200Kills = 0;
-    private team100GoldEarned = 0;
-    private team200GoldEarned = 0;
-    private markUsed = {
-        kills: true,
-        assists: true,
-        turretKills: true,
-        totalDamageDealtToChampions: true,
-        totalMinionsKilled: true,
-        goldEarned: true,
-        totalDamageTaken: true,
-        visionScore: true,
-    };
+    private detailCache = new Lru<string, { info: ParticipantsInfo; source: MatchHistoryEndpoint }>(64);
 
     private withDataSource = (
         result: ParticipantsInfo | null,
@@ -57,6 +37,7 @@ export default class MatchDetails {
         gameId: number,
         sumId: number,
         sumPuuid?: string,
+        localOnly = false,
     ) => {
         const startedAt = Date.now();
         logger.info({
@@ -69,22 +50,24 @@ export default class MatchDetails {
                 sum_puuid: sumPuuid ?? null,
             },
         });
+        const key = `${gameId}:${sumPuuid || sumId}`;
+        const cached = this.detailCache.get(key);
+        if (cached) return this.withDataSource(cached.info, cached.source);
         // PG 缓存优先：已经持久化过的对局不再触发 LCU /games/{gameId} 或 SGP。
         // raw_payload_sgp 存在时优先走 SGP 解析（包含完整的 10 人数据，对外部
         // 召唤师也可用）；否则用 raw_payload 走 LCU 解析路径。
         const pgCached = await getCachedGameDetail(gameId);
         if (pgCached) {
-            const payload = pgCached.rawPayloadSgp ?? pgCached.rawPayload;
             const resolved = pgCached.rawPayloadSgp ? "sgp-summary" : "lcu-game-detail";
             const sgpPayload = pgCached.rawPayloadSgp as
                 | Parameters<MatchDetails["getSgpParticipantsDetails"]>[0]
                 | undefined;
             const sgpResult =
-                sgpPayload !== undefined
+                sgpPayload && Array.isArray(sgpPayload.participants)
                     ? this.getSgpParticipantsDetails(sgpPayload, sumId, sumPuuid)
                     : null;
             if (sgpResult) {
-                this.detailCache.set(gameId, { info: sgpResult, source: "postgres" });
+                this.detailCache.set(key, { info: sgpResult, source: "postgres" });
                 logger.info({
                     tag: "match.detail",
                     message: "对局详情解析完成",
@@ -97,11 +80,11 @@ export default class MatchDetails {
                         duration_ms: Date.now() - startedAt,
                     },
                     durationMs: Date.now() - startedAt,
-                }, JSON.stringify(sgpResult));
+                });
                 return this.withDataSource(sgpResult, "postgres");
             }
-            const lcuPayload = payload as unknown as GameDetailedInfo;
-            if (lcuPayload && Array.isArray(lcuPayload.participants)) {
+            const lcuPayload = pgCached.rawPayload as unknown as GameDetailedInfo;
+            if (lcuPayload && Array.isArray(lcuPayload.participantIdentities) && Array.isArray(lcuPayload.participants)) {
                 const lcuResult =
                     lcuPayload.queueId === 1700
                         ? this.getFighterParticipantsDetails(
@@ -111,6 +94,7 @@ export default class MatchDetails {
                               gameId,
                               sumId,
                               lcuPayload.queueId,
+                sumPuuid,
                           )
                         : this.getParticipantsDetails(
                               lcuPayload,
@@ -122,7 +106,7 @@ export default class MatchDetails {
                               sumPuuid,
                           );
                 if (lcuResult) {
-                    this.detailCache.set(gameId, { info: lcuResult, source: "postgres" });
+                    this.detailCache.set(key, { info: lcuResult, source: "postgres" });
                     logger.info({
                         tag: "match.detail",
                         message: "对局详情解析完成",
@@ -135,7 +119,7 @@ export default class MatchDetails {
                             duration_ms: Date.now() - startedAt,
                         },
                         durationMs: Date.now() - startedAt,
-                    }, JSON.stringify(lcuResult));
+                    });
                     return this.withDataSource(lcuResult, "postgres");
                 }
             }
@@ -150,30 +134,7 @@ export default class MatchDetails {
                 },
             });
         }
-        // 实例级缓存：同一 gameId 在 mainWindow 会话内已经拼装过一次
-        // ParticipantsInfo，直接复用，省掉 PG 重读 + 单局详情两条路径
-        // 的所有调用。Phase 5 后 source 由写入点一并记录，避免再次
-        // 依赖已删除的 getCachedLcuMatchSource。
-        const cached = this.detailCache.get(gameId);
-        if (cached) {
-            logger.info({
-                tag: "match.detail",
-                message: "对局详情解析完成",
-                context: {
-                    purpose: "查询单局对局详情（包含双方十人数据）",
-                    game_id: gameId,
-                    sum_puuid: sumPuuid,
-                    resolved: "instance-cache",
-                    source: cached.source,
-                    duration_ms: Date.now() - startedAt,
-                },
-                durationMs: Date.now() - startedAt,
-            }, JSON.stringify(cached.info));
-            return this.withDataSource(cached.info, cached.source);
-        }
-
-        this.init();
-
+        if (localOnly || !lcuStatus.connected) return null;
         const lcuUrl = `/lol-match-history/v1/games/${gameId}`;
         logger.info({
             tag: "match.detail",
@@ -234,6 +195,7 @@ export default class MatchDetails {
                 gameId,
                 sumId,
                 response.queueId,
+                sumPuuid,
             );
         } else {
             assembled = this.getParticipantsDetails(
@@ -259,10 +221,10 @@ export default class MatchDetails {
                 duration_ms: Date.now() - startedAt,
             },
             durationMs: Date.now() - startedAt,
-        }, JSON.stringify(assembled));
+        });
 
         if (assembled) {
-            this.detailCache.set(gameId, {
+            this.detailCache.set(key, {
                 info: assembled,
                 source: "lcu-game-detail",
             });
@@ -337,6 +299,7 @@ export default class MatchDetails {
                 game.gameId,
                 sumId,
                 game.queueId,
+                sumPuuid,
             );
         }
 
@@ -378,26 +341,6 @@ export default class MatchDetails {
         };
     };
 
-    private init() {
-        this.detailCache.clear();
-        [
-            this.team100Kills,
-            this.team200Kills,
-            this.team100GoldEarned,
-            this.team200GoldEarned,
-        ] = [0, 0, 0, 0];
-        this.markUsed = {
-            kills: true,
-            assists: true,
-            turretKills: true,
-            totalDamageDealtToChampions: true,
-            totalMinionsKilled: true,
-            goldEarned: true,
-            totalDamageTaken: true,
-            visionScore: true,
-        };
-    }
-
     // 获取召唤师participants下面的详细数据
     private getParticipantsDetails = (
         res: GameDetailedInfo,
@@ -422,13 +365,14 @@ export default class MatchDetails {
             return null;
         }
 
-        const isTeamOne = res.participantIdentities
-            .slice(0, 5)
-            .some(
-                (value) =>
-                    value.player.summonerId === sumId ||
-                    (sumPuuid !== undefined && value.player.puuid === sumPuuid),
-            );
+        let team100Kills = 0, team200Kills = 0, team100GoldEarned = 0, team200GoldEarned = 0;
+        const markUsed = new Set<keyof PropertiesToCompareTypes>();
+        participants = [...participants].sort((a,b) => a.teamId - b.teamId || a.participantId - b.participantId);
+        const identities = new Map(participantIdentities?.map(identity => [identity.participantId, identity]));
+        const orderedIdentities = participants.map(p => identities.get(p.participantId));
+        if (!orderedIdentities.every((identity): identity is ParticipantIdentity => !!identity?.player)) return null;
+        const target = orderedIdentities.findIndex(({player}) => sumPuuid ? player.puuid === sumPuuid : sumId > 0 && player.summonerId === sumId);
+        const isTeamOne = target < 5;
 
         const titleList = this.getDetailsTitle(
             res.gameCreation,
@@ -443,19 +387,19 @@ export default class MatchDetails {
             queueId: queId,
             gameId: gameId,
         };
-        const nameList = this.getparticipantIdAndName(participantIdentities);
+        const nameList = this.getparticipantIdAndName(orderedIdentities);
 
         for (let i = 0; i < 5; i++) {
-            this.team100Kills += isTeamOne
+            team100Kills += isTeamOne
                 ? participants[i].stats.kills
                 : participants[i + 5].stats.kills;
-            this.team200Kills += isTeamOne
+            team200Kills += isTeamOne
                 ? participants[i + 5].stats.kills
                 : participants[i].stats.kills;
-            this.team100GoldEarned += isTeamOne
+            team100GoldEarned += isTeamOne
                 ? participants[i].stats.goldEarned
                 : participants[i + 5].stats.goldEarned;
-            this.team200GoldEarned += isTeamOne
+            team200GoldEarned += isTeamOne
                 ? participants[i + 5].stats.goldEarned
                 : participants[i].stats.goldEarned;
 
@@ -465,6 +409,7 @@ export default class MatchDetails {
                     nameList[i],
                     maxMatchData,
                     sumId,
+                    markUsed, sumPuuid,
                 ),
             );
             participantsInfo.teamTwo.push(
@@ -473,6 +418,7 @@ export default class MatchDetails {
                     nameList[i + 5],
                     maxMatchData,
                     sumId,
+                    markUsed, sumPuuid,
                 ),
             );
         }
@@ -484,10 +430,10 @@ export default class MatchDetails {
         ].isMvp = true;
 
         titleList.push(
-            String(this.team100Kills),
-            String(this.team200Kills),
-            String(this.goldToStr(this.team100GoldEarned)),
-            String(this.goldToStr(this.team200GoldEarned)),
+            String(team100Kills),
+            String(team200Kills),
+            String(this.goldToStr(team100GoldEarned)),
+            String(this.goldToStr(team200GoldEarned)),
         );
         participantsInfo.headerInfo = titleList;
 
@@ -504,8 +450,10 @@ export default class MatchDetails {
         nameList: SumPlatInfo,
         maxMatchData: MaxMatchData,
         sumId: number,
+        markUsed: Set<keyof PropertiesToCompareTypes>,
+        sumPuuid?: string,
     ): SummonerDetailInfo => {
-        const iconList = this.getIconList(participant.stats, maxMatchData);
+        const iconList = this.getIconList(participant.stats, maxMatchData, markUsed);
         const checkAndPushIcon = (
             stats: Stat,
             condition: (stats: Stat) => boolean,
@@ -562,7 +510,7 @@ export default class MatchDetails {
             name: nameList.name,
             accountId: nameList.summonerId,
             puuid: nameList.puuid,
-            isCurSum: nameList.summonerId === sumId,
+            isCurSum: sumPuuid ? sumPuuid === nameList.puuid : sumId > 0 && nameList.summonerId === sumId,
             teamType: participant.teamId,
             champLevel: participant.stats.champLevel,
             champImgUrl: champImgUrl,
@@ -692,8 +640,9 @@ private timestampToDate = (timestamp: number): [string, string] => {
         return participants.reduce(
             (res: MaxMatchData, obj: Participant) => {
                 propertiesToCompare.forEach((property) => {
-                    if (obj.stats[property] >= res[property]) {
-                        res[property] = obj.stats[property];
+                    const value = obj.stats[property] + (property === "totalMinionsKilled" ? obj.stats.neutralMinionsKilled : 0);
+                    if (value >= res[property]) {
+                        res[property] = value;
                     }
                 });
                 return res;
@@ -711,29 +660,16 @@ private timestampToDate = (timestamp: number): [string, string] => {
         );
     };
     // 获取对于的最大数据图标
-    private getIconList = (stats: Stat, maxMatchData: MaxMatchData) => {
-        if (maxMatchData === null) {
-            return [];
-        }
-        const iconList: string[] = [];
-        for (const key of Object.keys(maxMatchData)) {
-            if (key === "totalMinionsKilled") {
-                if (
-                    stats.totalMinionsKilled + stats.neutralMinionsKilled ===
-                    maxMatchData.totalMinionsKilled
-                ) {
-                    iconList.push(key);
-                }
-                continue;
-            }
-            // @ts-ignore
-            if (stats[key] === maxMatchData[key] && this.markUsed[key]) {
-                iconList.push(key);
-                // @ts-ignore
-                this.markUsed[key] = false;
+    private getIconList = (stats: Stat, maxima: MaxMatchData, used: Set<keyof PropertiesToCompareTypes>) => {
+        const icons: string[] = [];
+        for (const key of Object.keys(maxima) as (keyof PropertiesToCompareTypes)[]) {
+            const value = key === "totalMinionsKilled" ? stats[key] + stats.neutralMinionsKilled : stats[key];
+            if (value === maxima[key] && !used.has(key)) {
+                icons.push(key);
+                used.add(key);
             }
         }
-        return iconList;
+        return icons;
     };
     // 通过分析数据得出单场得分情况
     private analyseSingleMatch = (match: Stat): string => {
@@ -795,7 +731,9 @@ private timestampToDate = (timestamp: number): [string, string] => {
         gameId: number,
         sumId: number,
         queId: number,
+        sumPuuid?: string,
     ): ParticipantsInfo => {
+        const markUsed = new Set<keyof PropertiesToCompareTypes>();
         try {
             const titleList = this.getDetailsTitle(
                 res.gameCreation,
@@ -814,6 +752,7 @@ private timestampToDate = (timestamp: number): [string, string] => {
                         nameList[i],
                         maxMatchData,
                         sumId,
+                    markUsed, sumPuuid,
                     ),
                 );
             }

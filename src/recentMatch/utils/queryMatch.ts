@@ -220,6 +220,7 @@ class QueryMatch {
         puuid: string,
         queueId: number,
         targetSummonerId?: number,
+        localOnly = false,
     ): Promise<[MatchItemTypes[], number, RecentHistoryStatus]> => {
         const startedAt = Date.now();
         const modeKey = modeForQueue(queueId);
@@ -268,7 +269,7 @@ class QueryMatch {
             // 拉超过 1 页服务器战绩。
             let serverRequestFailed = false;
             let fallbackTriggered = false;
-            if (cachedMatchItems.length === 0) {
+            if (!localOnly && cachedMatchItems.length === 0) {
                 fallbackTriggered = true;
                 const fallback = await this.fallbackSinglePage(
                     puuid,

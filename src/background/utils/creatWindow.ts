@@ -1,13 +1,30 @@
 import { invoke } from "@tauri-apps/api/core";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { window } from "@tauri-apps/api";
-import { LogicalSize } from "@tauri-apps/api/dpi";
+import { emitTo } from "@tauri-apps/api/event";
+import { readConfigSetting } from "./config";
 import { ConfigSettingTypes } from "../types";
 
-const MAIN_WINDOW_SIZE = { width: 1174, height: 760 };
+const MAIN_WINDOW_SIZE = { width: 1220, height: 780, minWidth: 1080, minHeight: 680 };
 // 对局内面板需要同时容纳双方各 5 名玩家；固定窗口过窄时，
 // 玩家卡片会被压缩，历史战绩也无法保持同一条基线。
-const RECENT_MATCH_WINDOW_SIZE = { width: 1440, height: 820 };
+async function recentMatchWindowSize() {
+	// The JS monitor wrapper drops workArea. The native result includes it in physical pixels.
+	const monitor = await invoke<{
+		workArea: { size: { width: number; height: number } };
+		scaleFactor: number;
+	} | null>("plugin:window|primary_monitor").catch(() => null);
+	const size = monitor?.workArea?.size;
+	const hasWorkArea = monitor && monitor.scaleFactor > 0 && size && size.width > 0 && size.height > 0;
+	const width = hasWorkArea ? Math.floor(size.width / monitor.scaleFactor) : screen.availWidth;
+	const height = hasWorkArea ? Math.floor(size.height / monitor.scaleFactor) : screen.availHeight;
+	return {
+		width: Math.max(1120, Math.min(1440, width - 48)),
+		height: Math.max(660, Math.min(820, height - 64)),
+		minWidth: 1120,
+		minHeight: 660,
+	};
+}
 
 export class MainWindow {
 	constructor() {
@@ -16,16 +33,14 @@ export class MainWindow {
 			url: "src/main/index.html",
 			...MAIN_WINDOW_SIZE,
 			visible: false,
-			resizable: false,
+			resizable: true,
 			decorations: false,
 			center: true,
 			transparent: true,
 		});
 		webview.once("tauri://created", async function () {
 			webview.show();
-			const isTracker: ConfigSettingTypes = JSON.parse(
-				localStorage.getItem("configSetting") as string,
-			);
+			const isTracker: ConfigSettingTypes = readConfigSetting();
 
 			const enabled = isTracker.lolTracker > 0;
 			const side = isTracker.lolTracker === 1 ? "Left" : "Right";
@@ -41,15 +56,13 @@ export class MainWindow {
 export class RecentMatchWindow {
 	private static creating = false;
 
-	constructor() {
-		if (RecentMatchWindow.creating) return;
-		RecentMatchWindow.creating = true;
-
+	private static async create(replayGameId?: number) {
+		const size = await recentMatchWindowSize();
 		const webview = new WebviewWindow("recentMatchWindow", {
 			title: "对局详情",
-			url: "src/recentMatch/index.html",
-			...RECENT_MATCH_WINDOW_SIZE,
-			resizable: false,
+			url: "src/recentMatch/index.html" + (replayGameId ? `?replayGameId=${replayGameId}` : ""),
+			...size,
+			resizable: true,
 			decorations: false,
 			center: true,
 			visible: false,
@@ -69,22 +82,21 @@ export class RecentMatchWindow {
 		});
 	}
 
-	public static async ensure() {
+	public static async ensure(replayGameId?: number) {
 		const existing = await window.Window.getByLabel("recentMatchWindow");
 		if (existing !== null) {
-			// 旧版本窗口可能仍然存在于本次进程中，打开时同步到新的纵向布局。
-			await existing.setSize(
-				new LogicalSize(
-					RECENT_MATCH_WINDOW_SIZE.width,
-					RECENT_MATCH_WINDOW_SIZE.height,
-				),
-			);
+			await emitTo("recentMatchWindow", replayGameId ? "load_replay_game" : "recent_match_reload", replayGameId ?? null);
 			await existing.show();
 			return;
 		}
 
-		if (!RecentMatchWindow.creating) {
-			new RecentMatchWindow();
+		if (RecentMatchWindow.creating) return;
+		RecentMatchWindow.creating = true;
+		try {
+			await RecentMatchWindow.create(replayGameId);
+		} catch (error) {
+			RecentMatchWindow.creating = false;
+			throw error;
 		}
 	}
 }

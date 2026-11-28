@@ -96,12 +96,12 @@ const gameDetailCache = createTtlCache<number, CachedGameDetail>({
 });
 const gameSessionCache = createTtlCache<number, CachedGameSession>({
     ttlMs: GAME_SESSION_TTL_MS,
-    op: "get_cached_game_session_by_lcu_game_id",
+    op: "get_cached_session_for_lcu_game_id",
     context: (lcuGameId) => ({ lcu_game_id: lcuGameId }),
     invoke: (lcuGameId) =>
         invoke<CachedGameSession | null>(
-            "get_cached_game_session_by_lcu_game_id",
-            { lcuGameId },
+            "get_cached_session_for_lcu_game_id",
+            { gameId: lcuGameId },
         ),
 });
 const championDetailCache = createTtlCache<number, CachedChampionDetail>({
@@ -144,8 +144,8 @@ const historyCacheKey = (query: CachedHistoryQuery) =>
 const teamHistoryCacheKey = (query: CachedTeamHistoryQuery) =>
   `${query.puuids.slice().sort().join("|")}|${query.modeKey ?? ""}|${query.limit}`;
 
-const playerSummaryCacheKey = (puuid: string, modeKey?: MatchModeKey | null) =>
-  `${puuid}|${modeKey ?? ""}`;
+const playerSummaryCacheKey = (puuid: string, modeKey?: MatchModeKey | null, queueId?: number) =>
+  `${puuid}|${modeKey ?? ""}|${queueId ?? ""}`;
 
 /**
  * 清空客户端 TTL 缓存。手动刷新（数据库写入、切换账号、用户点击
@@ -215,6 +215,7 @@ interface CachedParticipant {
 }
 
 interface CachedGame {
+  detailAvailable?: boolean;
   gameId: number;
   gameCreation: number;
   queueId: number;
@@ -229,6 +230,7 @@ const normalizeCachedGames = (games: CachedGame[]): NormalizedHistoryGame[] =>
     gameCreation: game.gameCreation,
     queueId: game.queueId,
     source: game.source || "postgres",
+    detailAvailable: game.detailAvailable,
     participants: game.participants.map((participant) => ({
       puuid: participant.puuid,
       summonerId: participant.summonerId,
@@ -394,7 +396,7 @@ export const cacheHistory = async (request: {
       source: request.source,
       games_count: request.games.length,
     },
-  }, JSON.stringify(payload));
+  });
   try {
     await invoke("cache_match_history", { request: payload });
     databaseCacheRevision += 1;
@@ -593,6 +595,7 @@ export interface CachedSummonerRow {
  * `similarity` 数值（0-1）仅供数据库排序。
  */
 export interface CachedSummonerSearchRow {
+  profileSource: "summoner" | "match_player";
   puuid: string;
   summonerId: number;
   gameName?: string | null;
@@ -652,7 +655,7 @@ export const getDatabaseSummary = async (): Promise<DatabaseSummary> => {
         duration_ms: Date.now() - startedAt,
       },
       durationMs: Date.now() - startedAt,
-    }, JSON.stringify(value));
+    });
     return value;
   } catch (error) {
     logger.warn({
@@ -673,15 +676,16 @@ export const getDatabaseSummary = async (): Promise<DatabaseSummary> => {
   }
 };
 
-export const getCachedPlayerSummary = (puuid: string, modeKey?: MatchModeKey): Promise<CachedPlayerSummary> =>
-  shareDatabaseRead(`getCachedPlayerSummary|${playerSummaryCacheKey(puuid, modeKey)}`, () => getCachedPlayerSummaryRead(puuid, modeKey));
+export const getCachedPlayerSummary = (puuid: string, modeKey?: MatchModeKey, queueId?: number): Promise<CachedPlayerSummary> =>
+  shareDatabaseRead(`getCachedPlayerSummary|${playerSummaryCacheKey(puuid, modeKey, queueId)}`, () => getCachedPlayerSummaryRead(puuid, modeKey, queueId));
 
 const getCachedPlayerSummaryRead = async (
   puuid: string,
   modeKey?: MatchModeKey,
+  queueId?: number,
 ): Promise<CachedPlayerSummary> => {
   const revision = databaseCacheRevision;
-  const cacheKey = playerSummaryCacheKey(puuid, modeKey);
+  const cacheKey = playerSummaryCacheKey(puuid, modeKey, queueId);
   const cached = playerSummaryCache.get(cacheKey);
   if (isFresh(cached, PLAYER_SUMMARY_TTL_MS)) {
     logger.debug({
@@ -718,7 +722,7 @@ const getCachedPlayerSummaryRead = async (
   });
   try {
     const value = await invoke<CachedPlayerSummary>("get_cached_player_summary", {
-      request: { puuid, modeKey: modeKey || null },
+      request: { puuid, modeKey: modeKey || null, queueId },
     });
     if (revision === databaseCacheRevision) playerSummaryCache.set(cacheKey, { value, fetchedAt: Date.now() });
     logger.info({
@@ -737,7 +741,7 @@ const getCachedPlayerSummaryRead = async (
         duration_ms: Date.now() - startedAt,
       },
       durationMs: Date.now() - startedAt,
-    }, JSON.stringify(value));
+    });
     return value;
   } catch (error) {
     logger.warn({
@@ -837,7 +841,7 @@ export const summonerRowToLcuInfo = (
 ): lcuSummonerInfo => ({
   accountId: row.accountId ?? 0,
   displayName: row.displayName ?? "",
-  gameName: row.gameName ?? "",
+  gameName: row.gameName || row.summonerName || "",
   internalName: row.internalName ?? "",
   nameChangeFlag: row.nameChangeFlag ?? false,
   percentCompleteForNextLevel: row.percentCompleteForNextLevel ?? 0,
@@ -1025,7 +1029,7 @@ export const cacheGameSession = async (
       phase,
       picks: picks.length,
     },
-  }, JSON.stringify(picks));
+  });
   try {
     await invoke<number>("cache_game_session", {
       request: {
@@ -1154,3 +1158,14 @@ export const getCachedChampionDetail = async (
   }
   return championDetailCache.fetch(championId);
 };
+
+export const getAppState = <T>(key: string) => invoke<T | null>("get_app_state", { key }).catch(() => null);
+export const setAppState = (key: string, value: unknown) => invoke<void>("set_app_state", { key, value });
+export const getCachedSummonerFallback = (puuid?: string, summonerId?: number) =>
+    invoke<CachedSummonerRow | null>("get_cached_summoner_fallback", { puuid, summonerId }).catch(() => null);
+
+type ModerationRow = import("./queryTypes").PlayerModerationInfo & { summonerId: number };
+export const getCachedModeration = (platformId: string, summonerIds: number[]) =>
+    invoke<ModerationRow[]>("get_cached_moderation", { platformId, summonerIds }).catch(() => []);
+export const cacheModeration = (platformId: string, rows: ModerationRow[]) =>
+    invoke<void>("cache_moderation", { platformId, rows });

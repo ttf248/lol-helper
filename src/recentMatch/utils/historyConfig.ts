@@ -49,4 +49,4 @@ export const HISTORY_FRIEND_FALLBACK_LIMIT =
 export const HISTORY_HOMEPAGE_PAGE_SIZE = 9;
 
 /** 对局面板首屏预览场数（前端展示层用，不影响缓存与分析窗口）。 */
-export const HISTORY_PANEL_PREVIEW_COUNT = 10;
+export const HISTORY_PANEL_PREVIEW_COUNT = 20;

@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import { assetPlaceholder, assetUrl } from "@/utils/assetUrl";
 
+import { computed } from "vue";
 import {NAvatar, NTag,NAlert,NEllipsis,NPopover} from "naive-ui";
 import {ChampInfoTypes, ChampTinyTypes} from "@/recentMatch/utils/queryTypes";
 
@@ -7,14 +9,8 @@ const {champInfoList,champTiny} = defineProps<{
 champInfoList: ChampInfoTypes[],champTiny:ChampTinyTypes|null
 }>()
 
-const handleIndex = (index:number) => {
-  switch (index) {
-    case 0:return 'Q';
-    case 1:return 'W';
-    case 2:return 'E';
-    case 3:return 'R';
-  }
-}
+const passive = computed(() => champInfoList.find(spell => spell.spellKey === "passive"));
+const activeSpells = computed(() => champInfoList.filter(spell => ["q","w","e","r"].includes(spell.spellKey)));
 
 const rules: Record<string, string> =   {
   fighter:'战士',
@@ -46,7 +42,7 @@ const handleRole = (roleList:string[]) => {
         <n-avatar
           :size="58"
           :src=champTiny.alias
-          fallback-src="https://wegame.gtimg.com/g.26-r.c2d3c/helper/lol/assis/images/resources/usericon/4027.png"
+          :fallback-src="assetPlaceholder"
         />
         <div class="flex flex-col items-start space-y-2">
           <n-tag :bordered="false">
@@ -57,23 +53,23 @@ const handleRole = (roleList:string[]) => {
           </n-tag>
         </div>
       </div>
-      <div class="flex gap-2">
+      <div v-if="passive" class="flex gap-2">
         <n-avatar
           :size="58"
-          :src="champInfoList[champInfoList.length - 1].abilityIconPath"
-          fallback-src="https://wegame.gtimg.com/g.26-r.c2d3c/helper/lol/assis/images/resources/usericon/4027.png"
+          :src="assetUrl('ability', passive.abilityIconPath)"
+          :fallback-src="assetPlaceholder"
         />
         <div class="flex flex-col items-start space-y-2">
           <n-popover style="max-width: 450px" trigger="hover" placement="bottom-start">
             <template #trigger>
               <n-tag :bordered="false">
                 <n-ellipsis :tooltip="false" style="max-width: 122px">
-                  {{ champInfoList[champInfoList.length - 1].name }}
+                  {{ passive.name }}
                 </n-ellipsis>
               </n-tag>
             </template>
             <span >
-                  {{champInfoList[champInfoList.length - 1].description}}
+                  {{passive.description}}
             </span>
           </n-popover>
 
@@ -96,7 +92,7 @@ const handleRole = (roleList:string[]) => {
     </div>
 
     <n-alert
-    v-for="index in [0,1,2,3]"
+    v-for="spell in activeSpells" :key="spell.spellKey"
       :show-icon="false" class="w-full" style="border-radius: 8px">
       <div class="grid grid-cols-4 border border-gray-300">
         <!-- 第一行 -->
@@ -104,20 +100,20 @@ const handleRole = (roleList:string[]) => {
           <div class="flex-col items-start space-y-1">
             <n-avatar
               :size="43"
-              :src="champInfoList[index].abilityIconPath"
-              fallback-src="https://wegame.gtimg.com/g.26-r.c2d3c/helper/lol/assis/images/resources/usericon/4027.png"
+              :src="assetUrl('ability', spell.abilityIconPath)"
+              :fallback-src="assetPlaceholder"
           />
           <div>
               <n-popover style="max-width: 555px" trigger="hover" placement="bottom-start">
                 <template #trigger>
                   <n-tag>
                     <n-ellipsis :tooltip="false" style="max-width: 122px">
-                      {{ handleIndex(index) }}•{{ champInfoList[index].name }}
+                      {{ spell.spellKey.toUpperCase() }}•{{ spell.name }}
                     </n-ellipsis>
                   </n-tag>
               </template>
                 <span >
-                  {{champInfoList[index].description}}
+                  {{spell.description}}
                 </span>
               </n-popover>
             </div>
@@ -125,13 +121,13 @@ const handleRole = (roleList:string[]) => {
         </div>
         <div class="col-span-3 p-2 pb-1.5 rounded bg-[#eeeeee]  dark:bg-[#404040]">
           <p class="p-0 m-0">
-            技能冷却：{{ champInfoList[index].cooldown }}
+            技能冷却：{{ spell.cooldown }}
           </p>
           <p class="p-0 m-0">
-            技能消耗：{{ champInfoList[index].cost }}
+            技能消耗：{{ spell.cost }}
           </p>
           <p class="p-0 m-0">
-          释放范围：{{ champInfoList[index].range }}
+          释放范围：{{ spell.range }}
           </p>
         </div>
       </div>

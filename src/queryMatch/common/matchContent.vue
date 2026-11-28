@@ -25,21 +25,26 @@ const { teamOne, teamTwo, headerInfo, summonerId, queueId, isGameIn, gameId } =
 // 首页开黑组合分析：本场载入后异步从 PG 缓存拉取，结果通过
 // `partyGroupByPuuid` 在 `matchDetails` 内按 puuid 查找对应组合。
 const matchPartyGroups = ref<PartyGroupAnalysis[]>([]);
+let partyRequestId = 0;
 watch(
     () => gameId,
     async (nextGameId) => {
+        const request = ++partyRequestId;
+        matchPartyGroups.value = [];
         if (nextGameId === undefined || !Number.isFinite(nextGameId) || nextGameId <= 0) {
             matchPartyGroups.value = [];
             return;
         }
         try {
-            matchPartyGroups.value = await loadMatchPartyAnalysis(
+            const groups = await loadMatchPartyAnalysis(
                 teamOne,
                 teamTwo,
                 queueId,
                 nextGameId,
             );
+            if (request === partyRequestId) matchPartyGroups.value = groups;
         } catch (error) {
+            if (request !== partyRequestId) return;
             logger.warn({
                 tag: "matchContent.party",
                 message: "首页开黑分析加载失败",
@@ -64,11 +69,7 @@ const titleArr = [
     ["totalMinionsKilled", "击杀小兵"],
 ];
 
-const changeShowMode = () => {
-    rotatedIndex.value = (rotatedIndex.value += 1) % titleArr.length;
-};
-
-const openMatchDra = async (summonerId: number) => {
+const openMatchDra = async (summonerId: number, puuid?: string) => {
     if (isGameIn) {
         // 如果是游戏里面的窗口显示此页面，不让打开抽屉窗口
         return;
@@ -79,7 +80,7 @@ const openMatchDra = async (summonerId: number) => {
     isMatchDra.value = true;
     try {
         const allTeam = teamOne.concat(teamTwo);
-        const summonerInfo = allTeam.find((v) => v.accountId === summonerId);
+        const summonerInfo = allTeam.find((v) => puuid ? v.puuid === puuid : v.accountId === summonerId);
         if (summonerInfo === undefined) {
             throw new Error("当前对局没有该玩家的完整身份数据");
         }
@@ -114,6 +115,7 @@ const getDrawerData = async (
     ];
 
     return {
+        puuid: summonerInfo.puuid,
         name: summonerInfo.name,
         champImgUrl: summonerInfo.champImgUrl,
         kda: `${summonerInfo.kills}-${summonerInfo.deaths}-${summonerInfo.assists}`,
@@ -132,20 +134,20 @@ const searchSummoner = () => {
         return;
     }
     isMatchDra.value = false;
-    emits("changeSum", curMatchDraData.value?.summonerId);
+    emits("changeSum", {summonerId: curMatchDraData.value.summonerId, puuid: curMatchDraData.value.puuid});
 };
 </script>
 
 <template>
     <div class="match-content-standard" v-if="queueId !== 1700">
         <match-con-header
-            :title="titleArr[rotatedIndex][1]"
+            :selected="rotatedIndex" :game-id="isGameIn ? undefined : gameId" :won="teamOne[0]?.isWin ?? false"
             :title-list="headerInfo"
-            :change-show="changeShowMode"
+            @select="rotatedIndex = $event"
         />
         <div class="match-teams">
             <match-details
-                @open-drawer="openMatchDra"
+                @open-drawer="openMatchDra" @navigate="emits('changeSum',$event)" :allow-navigation="!isGameIn"
                 :summoner-list="teamOne"
                 :summoner-id="summonerId"
                 :show-mode="titleArr[rotatedIndex][0]"
@@ -153,7 +155,7 @@ const searchSummoner = () => {
                 :party-groups="matchPartyGroups"
             />
             <match-details
-                @open-drawer="openMatchDra"
+                @open-drawer="openMatchDra" @navigate="emits('changeSum',$event)" :allow-navigation="!isGameIn"
                 :summoner-list="teamTwo"
                 :summoner-id="summonerId"
                 :show-mode="titleArr[rotatedIndex][0]"

@@ -1,5 +1,4 @@
 import { useMessage } from "naive-ui";
-import { querySummonerInfo } from "@/lcu/aboutSummoner";
 import useMatchStore from "@/queryMatch/store";
 import type { PartyMember } from "@/recentMatch/utils/queryTypes";
 
@@ -35,29 +34,11 @@ export const useSummonerNavigation = () => {
 
     navigating = true;
     try {
-      // 与正常对局详情页保持同一条路径：accountId → matchStore.init。
-      // 历史分析的参与者来自 PG/SGP，通常已经带有 summonerId，避免
-      // 通过昵称二次查询时被当前玩家的缓存身份误命中。
-      if (hasMemberId) {
-        await matchStore.init(memberId);
-        matchStore.setActiveTab("matches");
-        return;
-      }
-
-      const name = member.summonerName?.trim();
-      if (!name) {
+      if (!member.puuid && !hasMemberId && !member.summonerName) {
         message.error("玩家信息缺失，无法查询战绩");
         return;
       }
-      const sumInfo = await querySummonerInfo(undefined, name);
-      if (sumInfo === null) {
-        message.error(
-          `未找到召唤师 ${name}，请确认 Riot ID（name#tag）正确且同大区`,
-        );
-        return;
-      }
-
-      await matchStore.init(sumInfo.currentId);
+      await matchStore.init({ puuid: member.puuid, summonerId: memberId, fallbackName: member.summonerName });
       matchStore.setActiveTab("matches");
     } finally {
       navigating = false;

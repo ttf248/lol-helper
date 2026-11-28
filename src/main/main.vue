@@ -3,11 +3,9 @@ import {NMessageProvider, NConfigProvider, zhCN, darkTheme,NDialogProvider} from
 import {themeOverrides} from "./utils/theme";
 import LocalTestLab from "./index.vue"
 
-const theme = localStorage.getItem('theme')  || 'light'
-
-if (theme === 'dark') {
-  document.documentElement.classList.add('dark')
-}
+import { theme } from "@/utils/themeBus";
+import { initLcuStatus } from "@/utils/lcuStatus";
+void initLcuStatus();
 </script>
 
 <template>

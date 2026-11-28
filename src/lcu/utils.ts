@@ -1,4 +1,6 @@
-const isDark = localStorage.getItem("theme") === "dark";
+import lightPlaceholder from "@/assets/svg/image.png";
+import darkPlaceholder from "@/assets/svg/imageDark.png";
+import { assetUrl } from "@/utils/assetUrl";
 
 const gameTypeMap: Record<number, string> = {
     420: "单双排位",
@@ -83,10 +85,7 @@ export const getspellImgUrl = (spellId: number) => {
     if (!iconName) {
         return gerNoneImg();
     }
-    const baseUrl = iconName.includes("jade")
-        ? "https://game.gtimg.cn/images/lol/act/img/jade/summonerspells"
-        : "https://game.gtimg.cn/images/lol/act/img/spell";
-    return `${baseUrl}/${iconName}`;
+    return assetUrl(iconName.includes("jade") ? "jade-spell" : "spell", iconName);
 };
 
 // 通过物品id获取图片地址
@@ -94,17 +93,10 @@ export const getItemImgUrl = (item: number) => {
     if (item === 0 || item === 220013) {
         return gerNoneImg();
     } else {
-        return `https://game.gtimg.cn/images/lol/act/img/item/${item}.png`;
+        return assetUrl("item", `${item}.png`);
     }
 };
-export const gerNoneImg = () => {
-    if (isDark) {
-        // @ts-ignore
-        return new URL("/src/assets/svg/imageDark.png", import.meta.url).href;
-    }
-    // @ts-ignore
-    return new URL("/src/assets/svg/image.png", import.meta.url).href;
-};
+export const gerNoneImg = () => localStorage.getItem("theme") === "dark" ? darkPlaceholder : lightPlaceholder;
 // 判断玩家位置
 export const querySummonerPosition = (lane: string): string => {
     switch (lane) {
@@ -141,7 +133,7 @@ const POSITION_LABELS: Record<string, string> = {
 
 export const positionLabel = (position: string | null | undefined): string => {
     if (!position) return "未知";
-    return POSITION_LABELS[position] || position;
+    return POSITION_LABELS[position.trim().toUpperCase()] || "未知";
 };
 
 // 旧名只对外保留语义，对内统一用 positionLabel。

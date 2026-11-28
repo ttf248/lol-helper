@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { assetPlaceholder } from "@/utils/assetUrl";
 import { getItemImgUrl } from "@/lcu/utils";
 import { NAvatar, NEllipsis, NPopover, NTag } from "naive-ui";
 import { SummonerDetailInfo } from "@/queryMatch/utils/MatchDetail";
@@ -10,11 +11,10 @@ import {
   winRateTagType,
 } from "@/recentMatch/utils/partyDisplay";
 
-const { summoner, summonerId, isOne, itemWidth, partyGroup, selfPuuid, partyColor, partyOrdinal } = defineProps<{
+const { summoner, isOne, partyGroup, selfPuuid, partyColor, partyOrdinal } = defineProps<{
     summoner: SummonerDetailInfo;
     summonerId?: number;
     isOne?: boolean;
-    itemWidth: number;
     /** 该玩家所属的开黑组合（首页战绩查询面板传入；null/未传时不渲染 chip）。 */
     partyGroup?: PartyGroupAnalysis | null;
     /** 用于将 chip 上的自己替换为"我"。 */
@@ -45,21 +45,21 @@ const partyOrdinalLabel = () => {
 </script>
 
 <template>
-    <div class="flex gap-x-3" :style="{ width: itemWidth + 'px' }">
+    <div class="flex gap-x-3" style="width:100%;min-width:0">
         <!--      头像-->
         <div class="relative cursor-pointer">
             <n-avatar
                 :bordered="false"
                 :size="50"
                 :src="summoner.champImgUrl"
-                fallback-src="https://wegame.gtimg.com/g.26-r.c2d3c/helper/lol/assis/images/resources/usericon/4027.png"
+                :fallback-src="assetPlaceholder"
                 style="display: block"
             />
             <div
                 :class="
                     isOne
-                        ? 'champAvatarColorRed champLevel'
-                        : 'champAvatarColorBlue champLevel'
+                        ? 'champAvatarColorBlue champLevel'
+                        : 'champAvatarColorRed champLevel'
                 "
             >
                 {{ summoner.champLevel }}
@@ -78,10 +78,10 @@ const partyOrdinalLabel = () => {
 
             <div class="flex justify-between">
                 <!--          召唤师昵称-->
-                <text
+                <span
                     class="nameDiv"
                     :class="
-                        summonerId === summoner.accountId
+                        summoner.isCurSum
                             ? 'nameDiv currentSumColor slideSum'
                             : 'nameDiv text-gray-400'
                     "
@@ -90,7 +90,7 @@ const partyOrdinalLabel = () => {
                     <n-ellipsis style="max-width: 170px">
                         {{ summoner.name }}
                     </n-ellipsis>
-                </text>
+                </span>
                 <n-tag class="kdaDiv" size="tiny" :bordered="false">
                     {{ summoner.kills }}-{{ summoner.deaths }}-{{
                         summoner.assists

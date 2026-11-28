@@ -51,12 +51,6 @@ export class GameFlow {
 		});
 	};
 
-	// 关闭某个窗口
-	public closeWin = async (winName: string) => {
-		const win = await window.Window.getByLabel(winName);
-		await win?.close();
-	};
-
 	// 发送给主窗口游戏启动事件
 	public sendStartEvent = async () => {
 		window.Window.getByLabel("mainWindow").then((win) => {
@@ -105,14 +99,8 @@ export class GameFlow {
 	};
 
 	private openGameWindow = async (
-		closeExistingWindow: boolean,
 		requireActivePhase: boolean,
 	) => {
-		if (closeExistingWindow) {
-			// 游戏启动时只保留统一的对局内历史分析面板。
-			await this.closeWin("recentMatchWindow");
-		}
-
 		if (!this.isGameInWindowEnabled()) return false;
 
 		const initialSession = await this.writeGameInfo();
@@ -145,13 +133,11 @@ export class GameFlow {
 	};
 
 	private ensureGameWindow = (
-		closeExistingWindow: boolean,
 		requireActivePhase: boolean,
 	): Promise<boolean> => {
 		if (this.gameWindowTask) return this.gameWindowTask;
 
 		const task = this.openGameWindow(
-			closeExistingWindow,
 			requireActivePhase,
 		)
 			.catch((error) => {
@@ -171,12 +157,12 @@ export class GameFlow {
 
 	// 选择英雄阶段结束后执行的操作。
 	public initGameInWindow = () =>
-		this.ensureGameWindow(true, false);
+		this.ensureGameWindow(false);
 
 	// 软件晚于 GameStart 启动、单实例唤醒或 Shift+Tab 找不到窗口时，
 	// 通过当前 LCU session 和游戏端口恢复对局内面板。
 	public recoverGameInWindow = async () => {
-		const opened = await this.ensureGameWindow(false, true);
+		const opened = await this.ensureGameWindow(true);
 		if (opened) this.showHideMainWin(false, "GameStart");
 		return opened;
 	};

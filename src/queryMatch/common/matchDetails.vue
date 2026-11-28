@@ -8,19 +8,20 @@ import { getIconImg } from "@/queryMatch/utils/tools";
 import type { PartyGroupAnalysis } from "@/recentMatch/utils/queryTypes";
 import { partyGroupStableKey } from "@/recentMatch/utils/partyDisplay";
 
-const { summonerList, summonerId, isOne, showMode, partyGroups } = defineProps<{
+const { summonerList, summonerId, isOne, showMode, partyGroups, allowNavigation } = defineProps<{
     summonerList: SummonerDetailInfo[];
     summonerId: number;
     isOne: boolean;
     showMode: string;
     /** 当前对局涉及的开黑组合（首页战绩查询面板传入；undefined/空数组时无 chip）。 */
+    allowNavigation?: boolean;
     partyGroups?: PartyGroupAnalysis[];
 }>();
 
-const emits = defineEmits(["openDrawer"]);
+const emits = defineEmits(["openDrawer","navigate"]);
 
-const showSumDetails = (summonerId: number) => {
-    emits("openDrawer", summonerId);
+const showSumDetails = (summonerId: number, puuid: string) => {
+    emits("openDrawer", summonerId, puuid);
 };
 
 const getMetric = (summoner: SummonerDetailInfo, key: string) =>
@@ -88,7 +89,7 @@ const partyMetaFor = (puuid: string): PartyMeta | null =>
 
 <template>
     <div class="match-details-column">
-        <!--    每一个英雄数据-->
+        <strong v-if="summonerList.length" :style="{color:isOne?'var(--color-ally)':'var(--color-enemy)'}">{{ summonerList[0].teamType === 100 ? "蓝方" : "红方" }} · {{ summonerList[0].isWin ? "胜利" : "失败" }} | 总击杀 {{ summonerList.reduce((n,p)=>n+p.kills,0) }} | 总经济 {{ (summonerList.reduce((n,p)=>n+p.goldEarned,0)/1000).toFixed(1) }}K</strong>
         <n-space v-for="summoner in summonerList" vertical>
             <div
                 class="party-row"
@@ -100,8 +101,7 @@ const partyMetaFor = (puuid: string): PartyMeta | null =>
                 "
             >
             <match-sum-details
-                :item-width="290"
-                @click="showSumDetails(summoner.accountId)"
+                @click="showSumDetails(summoner.accountId,summoner.puuid)"
                 :summoner="summoner"
                 :summoner-id="summonerId"
                 :is-one="isOne"
@@ -110,6 +110,7 @@ const partyMetaFor = (puuid: string): PartyMeta | null =>
                 :party-color="partyMetaFor(summoner.puuid)?.color"
                 :party-ordinal="partyMetaFor(summoner.puuid)?.ordinal"
             />
+            <button v-if="allowNavigation" class="query-player" title="查战绩" @click="emits('navigate',{puuid:summoner.puuid,summonerId:summoner.accountId})">查战绩 ↗</button>
             <!--        数据显示-->
             <div class="progressDivP">
                 <n-tag
@@ -153,8 +154,8 @@ const partyMetaFor = (puuid: string): PartyMeta | null =>
                         :key="showMode"
                         :class="
                             isOne
-                                ? 'scale-in-hor-left champAvatarColorRed progressP'
-                                : 'scale-in-hor-left champAvatarColorBlue progressP'
+                                ? 'scale-in-hor-left champAvatarColorBlue progressP'
+                                : 'scale-in-hor-left champAvatarColorRed progressP'
                         "
                     />
                 </div>
@@ -191,7 +192,7 @@ const partyMetaFor = (puuid: string): PartyMeta | null =>
 }
 
 .progressDivP {
-    width: min(290px, 100%);
+    width: 100%;
     height: 26px;
     border-radius: 2px;
     display: flex;
@@ -221,4 +222,5 @@ const partyMetaFor = (puuid: string): PartyMeta | null =>
     height: 15px;
     border-radius: 2.5px;
 }
+.party-row {position:relative;} .query-player {position:absolute;right:0;top:0;opacity:0;color:var(--color-ally);background:var(--surface-card);} .party-row:hover .query-player,.query-player:focus {opacity:1;}
 </style>

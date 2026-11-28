@@ -239,6 +239,7 @@ export interface SimpleMatchTypes {
 	gameId: number;
 }
 export interface SimpleMatchDetailsTypes {
+  detailAvailable?: boolean;
 	gameId: number;
 	champImgUrl: string;
 	isWin: boolean;

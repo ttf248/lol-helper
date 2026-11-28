@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import { assetPlaceholder } from "@/utils/assetUrl";
 import {ref, watch} from "vue";
-import {NAvatar, NSpace, NTag, NList, NListItem, NPopover} from "naive-ui";
+import {NIcon, NAvatar, NSpace, NTag, NList, NListItem, NPopover} from "naive-ui";
 import {ThumbUp,ThumbDown} from "@vicons/tabler"
 import useMatchStore from "@/queryMatch/store";
 
@@ -39,7 +40,7 @@ const hoverSummary = (match: any) => {
 <template>
   <div class="match-history-list">
     <n-list>
-      <n-list-item v-for="(match,index) in matchStore.matchList" :key="match.gameId">
+      <n-list-item v-for="(match,index) in matchStore.matchList" :key="match.gameId" :class="{selected:index === curMatch, loss: !match.isWin}">
       <n-popover
         trigger="hover"
         placement="right-start"
@@ -51,20 +52,20 @@ const hoverSummary = (match: any) => {
           <n-space @click="renderMatch(index,match.gameId)">
             <n-avatar
               :bordered="false"
-              :size="42"
+              :size="40"
               :src="match.champImgUrl"
-              fallback-src="https://wegame.gtimg.com/g.26-r.c2d3c/helper/lol/assis/images/resources/usericon/4027.png"
-              style="display:block"
+              :fallback-src="assetPlaceholder"
+              style="display:block;border-radius:6px"
             />
             <n-space class="relative h-full" vertical :size="[0,0]">
               <div class="flex gap-x-3">
                 <n-tag size="small" type="success" v-if="match.isWin"
                        style="width: 74px;justify-content: center"
-                       :bordered="false">{{ match.kills }}-{{ match.deaths }}-{{ match.assists }}
+                       :bordered="false">{{ match.isWin ? "胜" : "负" }} {{ match.kills }}-{{ match.deaths }}-{{ match.assists }}
                 </n-tag>
                 <n-tag size="small" type="error" v-else
                        style="width: 74px;justify-content: center"
-                       :bordered="false">{{ match.kills }}-{{ match.deaths }}-{{ match.assists }}
+                       :bordered="false">{{ match.isWin ? "胜" : "负" }} {{ match.kills }}-{{ match.deaths }}-{{ match.assists }}
                 </n-tag>
 
                 <n-tag size="small"
@@ -72,20 +73,20 @@ const hoverSummary = (match: any) => {
                        :class="index === curMatch?'':' text-gray-400'" :bordered="false"
                        style="width: 46px;justify-content: center;cursor: default !important;">
                   <div class="flex items-center gap-x-1">
-                    <N-icon size="14">
+                    <n-icon size="14">
                       <ThumbUp v-if="match.kda>=9"/>
                       <ThumbDown v-else/>
-                    </N-icon>
+                    </n-icon>
                     {{match.kda}}
                   </div>
                 </n-tag>
               </div>
              <div class="match-history-meta flex justify-between absolute w-full" style="bottom: -3px">
                <div class="flex justify-between" style="width: 73px;">
-                 <text class="text-xs text-gray-400">{{ match.matchTime }}</text>
-                 <text class="text-xs text-gray-400">{{ match.startTime }}</text>
+                 <span class="text-xs text-gray-400">{{ match.matchTime }}</span>
+                 <span class="text-xs text-gray-400">{{ match.startTime }}</span>
                </div>
-               <text class="match-history-meta-game text-xs text-gray-400">{{ match.gameModel }}</text>
+               <span class="match-history-meta-game text-xs text-gray-400">{{ match.gameModel }} <i v-if="match.detailAvailable" title="已缓存详情">●</i></span>
              </div>
             </n-space>
           </n-space>
@@ -95,8 +96,8 @@ const hoverSummary = (match: any) => {
             <n-tag size="tiny" :type="hoverSummary(match).isWin ? 'success' : 'error'" :bordered="false">
               {{ hoverSummary(match).isWin ? '胜' : '败' }}
             </n-tag>
-            <text class="font-medium">{{ hoverSummary(match).gameModel }}</text>
-            <text class="text-xs text-gray-500">{{ hoverSummary(match).startTime }}</text>
+            <span class="font-medium">{{ hoverSummary(match).gameModel }}</span>
+            <span class="text-xs text-gray-500">{{ hoverSummary(match).startTime }}</span>
           </div>
           <div class="text-sm mt-1">
             KDA <strong>{{ hoverSummary(match).kda }}</strong>
@@ -140,4 +141,7 @@ const hoverSummary = (match: any) => {
   min-width: 180px;
   font-size: 12px;
 }
+.match-history-list :deep(.n-list-item) {border-left:3px solid transparent;}
+.match-history-list :deep(.selected) {background:var(--surface-subtle); border-left-color:var(--color-win);}
+.match-history-list :deep(.selected.loss) {border-left-color:var(--color-loss);}
 </style>

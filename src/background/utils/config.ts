@@ -1,36 +1,36 @@
 import { ConfigSettingTypes } from "../types";
+import { invoke } from "@tauri-apps/api/core";
 import { invokeLcu } from "@/lcu";
 
 const configSetting: ConfigSettingTypes = {
 	theme: "light",
+    enableRemoteModeration: false,
 	isGameInWindow: true,
 	isGameInTips: false,
 	lolTracker: 0,
 	shouldCloseLOL: true,
 };
 
-const addConfig = (configName: string, configObj: any) => {
-	const localS = JSON.parse(<string>localStorage.getItem(configName));
-	if (Object.keys(localS).length === Object.keys(configObj).length) {
-		return;
-	}
-
-	for (const configKey of Object.keys(configObj)) {
-		if (!localS.hasOwnProperty(configKey)) {
-			// @ts-ignore
-			localS[configKey] = configObj[configKey];
-			localStorage.setItem(configName, JSON.stringify(localS));
-		}
-	}
+export const readConfigSetting = (): ConfigSettingTypes => {
+    try {
+        const parsed = JSON.parse(localStorage.getItem("configSetting") || "{}");
+        return { ...configSetting, ...parsed };
+    } catch { return { ...configSetting }; }
+};
+export const saveConfigSetting = (setting: ConfigSettingTypes) => {
+    const saved = JSON.parse(JSON.stringify(setting)) as ConfigSettingTypes;
+    localStorage.setItem("configSetting", JSON.stringify(saved));
+    void invoke("set_app_state", {key: "config_setting", value: saved}).catch(() => undefined);
 };
 
-export const configInit = () => {
-	if (localStorage.getItem("configSetting") === null) {
-		localStorage.setItem("configSetting", JSON.stringify(configSetting));
-	} else {
-		addConfig("configSetting", configSetting);
-	}
-};
+export async function configInit() {
+    const saved = localStorage.getItem("configSetting") ? readConfigSetting()
+        : await invoke<ConfigSettingTypes | null>("get_app_state", {key: "config_setting"}).catch(() => null);
+    const config = { ...configSetting, ...saved };
+    config.theme = localStorage.getItem("theme") ?? config.theme;
+    localStorage.setItem("theme", config.theme);
+    saveConfigSetting(config);
+}
 
 export const getClientPath = async () => {
 	const clientPath = await invokeLcu<string | null>(

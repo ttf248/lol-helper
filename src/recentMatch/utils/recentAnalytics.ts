@@ -1,3 +1,7 @@
+import { getCachedModeration, cacheModeration } from "@/recentMatch/utils/databaseCache";
+import { readLocalSumInfo } from "@/utils/localSumInfo";
+import { canRefreshModeration } from "@/main/utils/request";
+import { lcuStatus } from "@/utils/lcuStatus";
 import {
   queryMatchHistoryWithSource,
   queryMatchHistoryFullWithSource,
@@ -6,7 +10,6 @@ import {
 import { Games } from "@/lcu/types/queryMatchLcuTypes";
 import { GamesBySgp } from "@/lcu/types/queryMatchSgpGameTypes";
 import BlackList from "@/main/views/record/blackList";
-import { Hater } from "@/main/views/record/blackListTypes";
 import { cacheHistory, getCachedHistory, getCachedPlayerSummary, getCachedTeamHistory, getDatabaseCacheRevision } from "@/recentMatch/utils/databaseCache";
 import { isModeQueue, MatchModeKey, modeForQueue } from "@/recentMatch/utils/matchMode";
 import {
@@ -56,7 +59,6 @@ export const RECENT_DEFAULT_GAME_COUNT = HISTORY_PANEL_PREVIEW_COUNT;
 const HISTORY_CONCURRENCY = 5;
 const RECENT_ACTIVITY_DAYS = 30;
 const DAY_MS = 24 * 60 * 60 * 1000;
-const MODERATION_TIMEOUT_MS = 2500;
 
 /**
  * 对局内开黑初筛窗口：当前对局 + 最近 4 场已结束对局。
@@ -127,6 +129,7 @@ interface RawParticipantIdentity {
 }
 
 export interface NormalizedHistoryGame {
+  detailAvailable?: boolean;
   gameId: number;
   gameCreation: number;
   queueId: number;
@@ -619,6 +622,7 @@ const hydratePlayerQueueHistory = (
 const loadPlayerHistory = async (
   player: RecentSumInfo,
   queueId: number,
+  localOnly: boolean,
 ): Promise<PlayerHistorySnapshot> => {
   const modeKey = modeForQueue(queueId);
   const key = historyKey(player.puuid, modeKey);
@@ -633,10 +637,10 @@ const loadPlayerHistory = async (
       modeKey,
       limit: HISTORY_CACHE_PAGE_SIZE,
     });
-    if (cachedGames.length > 0) {
+    if (localOnly || cachedGames.length > 0) {
       // 本地样本与最新窗口分开处理，服务器仅同步最近一页；
       // 合并时通过 gameId 去重并让接口的完整 participant 覆盖旧缓存。
-      void hydratePlayerQueueHistory(player, modeKey, cachedGames);
+      if (!localOnly) void hydratePlayerQueueHistory(player, modeKey, cachedGames);
       const limitedGames = new Map(
         cachedGames.slice(0, HISTORY_CACHE_PAGE_SIZE).map((game) => [
           game.gameId,
@@ -762,6 +766,7 @@ const toModerationRecord = (record: RawModerationRecord): ModerationRecord => ({
 
 const loadModerationMap = async (
   players: RecentSumInfo[],
+  allowRemote = true,
 ): Promise<Map<string, PlayerModerationInfo>> => {
   const result = new Map<string, PlayerModerationInfo>();
   players.forEach((player) => result.set(player.puuid, emptyModeration()));
@@ -774,28 +779,23 @@ const loadModerationMap = async (
     return result;
   }
 
-  try {
-    const haterList: Hater[] | null = await Promise.race([
-      new BlackList().querySumDetails(sumIds, false),
-      new Promise<null>((resolve) =>
-        setTimeout(() => resolve(null), MODERATION_TIMEOUT_MS),
-      ),
-    ]);
-    if (haterList === null) {
-      logger.warn({
-        tag: "recent.analysis.moderation",
-        message: "举报记录查询超时或不可用",
-        context: { players: players.length, timeout_ms: MODERATION_TIMEOUT_MS },
-      });
-      return result;
-    }
-
+  const platform = readLocalSumInfo().platformId;
+  if (!platform) return result;
+  const rows = await getCachedModeration(platform, sumIds.map(Number));
+  for (const player of players) {
+    const row = rows.find(r => r.summonerId === player.summonerId);
+    if (row) result.set(player.puuid, row);
+  }
+  if (allowRemote && canRefreshModeration()) void (async () => {
+    const haterList = await new BlackList().querySumDetails(sumIds, false);
+    if (!haterList) return;
+    const updated = new Map<number, PlayerModerationInfo>();
     for (const player of players) {
       const hater = haterList.find(
         (item) => String(item.sumId) === String(player.summonerId),
       );
       const records = (hater?.blacklist || []).map(toModerationRecord);
-      result.set(player.puuid, {
+      if (player.summonerId > 0) updated.set(player.summonerId, {
         available: true,
         marked: records.some((record) => record.isShow),
         reportCount: records.length,
@@ -804,13 +804,14 @@ const loadModerationMap = async (
         records,
       });
     }
-  } catch (error) {
+    await cacheModeration(platform, [...updated].map(([summonerId, info]) => ({ ...info, summonerId })));
+  })().catch(error => {
     logger.warn({
       tag: "recent.analysis.moderation",
       message: "举报记录加载失败",
       context: { error: String(error).slice(0, 200) },
     });
-  }
+  });
 
   return result;
 };
@@ -1053,6 +1054,7 @@ const buildOpponentStats = (
  * overlay 阶段叠加。
  */
 export type StructuralPartyGroup = {
+  fullTeamGames?: number;
   confidenceScore: number;
   completeCoverage: number;
   identityCoverage: number;
@@ -1188,6 +1190,8 @@ export const buildPartyGroupsStructure = (
   const allGames = new Map(evidenceIndex);
   if (current) allGames.set(current.gameId, current);
   const memberships = buildPartyMembership(players, allGames);
+  const observedGames = Array.from(allGames.values());
+  const fullTeamGames = players.length === 5 ? memberships.get(partyGroupKey(players))?.length ?? 0 : undefined;
   // 凝聚力检查：预计算"每对 PUUID 在 allGames 中同队的次数"。枚举
   // 阶段若 size 门槛未达成，再用这个 map 判断整组是否凝聚。
   // 计算时只把 `players` 里的人在 allGames 中命中的部分纳入，避免其
@@ -1363,19 +1367,29 @@ export const buildPartyGroupsStructure = (
         }
       }
       const winRate = roundRate(wins, historicalGames) ?? 0;
-      // 每位成员作为同队成员在该组合 evidence 中出现的最少场次。
-      // 当 size=5 队伍中混入"4 黑 + 路人"模式的低频路人时，路人的
-      // 频次会拉低该值；size=4 子组合天然拥有更高的最小成员频次，
-      // UI 自然倾向于展示稳定的子组合。
-      const minMemberFrequency = historicalGames + currentMatchGames;
+      // 各对成员的同队集合都包含整组的共同场次。只在有额外场次时才合并去重。
+      const groupAppearances = memberships.get(partyGroupKey(group))?.length ?? 0;
+      let minMemberFrequency = Infinity;
+      for (const member of group) {
+        const pairs = group.filter(peer => peer !== member)
+          .map(peer => memberships.get(partyGroupKey([member, peer])) ?? []);
+        if (pairs.every(ids => ids.length === groupAppearances)) {
+          minMemberFrequency = groupAppearances;
+          break;
+        }
+        const shared = new Set<number>();
+        for (const ids of pairs) for (const id of ids) shared.add(id);
+        minMemberFrequency = Math.min(minMemberFrequency, shared.size);
+      }
       const scores = scorePartyEvidence(
         group,
         evidence,
-        Array.from(allGames.values()),
+        observedGames,
         now,
         minMemberFrequency,
       );
       structures.push({
+        fullTeamGames,
         members: group,
         requiredGames,
         games,
@@ -1443,6 +1457,7 @@ export const applyPartyGroupOverlay = (
     historicalGames,
     currentMatchGames: structure.currentMatchGames,
     games: structure.games,
+    fullTeamGames: structure.fullTeamGames,
     wins: structure.wins,
     winRate: structure.winRate,
     latestGameAt: structure.latestGameAt,
@@ -2162,7 +2177,7 @@ const computePlayerCacheAnalysis = async (
   const recentGamesIncomplete = !hasParticipantRoster(collected.slice(0, HISTORY_PLAYER_MAX_GAMES));
   const shouldHydrate = !previousAttempt || previousAttempt.fingerprint !== fingerprint ||
     Date.now() - previousAttempt.attemptedAt >= HYDRATION_RETRY_MS;
-  if (snapshot.games.size > 0 && recentGamesIncomplete && shouldHydrate) {
+  if (lcuStatus.connected && snapshot.games.size > 0 && recentGamesIncomplete && shouldHydrate) {
     checkAnalysisSignal(signal);
     hydrationAttempts.set(hydrationKey, { fingerprint, attemptedAt: Date.now() });
     if (hydrationAttempts.size > 100) hydrationAttempts.delete(hydrationAttempts.keys().next().value!);
@@ -2336,6 +2351,7 @@ const buildNetworkAnalysis = (
       let sameTeamGames = 0;
       let opposedGames = 0;
       let sourceWins = 0;
+      let sameTeamWins = 0;
       let targetWins = 0;
       for (const game of evidence.values()) {
         const source = game ? findPlayerParticipant(game, left) : undefined;
@@ -2344,6 +2360,7 @@ const buildNetworkAnalysis = (
         if (source === target || source.teamId <= 0 || target.teamId <= 0) continue;
         if (source.teamId === target.teamId) {
           sameTeamGames += 1;
+          if (source.win) sameTeamWins++;
         } else {
           opposedGames += 1;
         }
@@ -2359,6 +2376,7 @@ const buildNetworkAnalysis = (
         sameTeamGames,
         opposedGames,
         sourceWins,
+        sameTeamWins,
         targetWins,
       });
     }
@@ -2498,6 +2516,7 @@ export const loadRecentTeamAnalysis = async (
   queueId: number,
   currentGameId = 0,
   onProgress?: (progress: RecentAnalysisProgress) => void,
+  localOnly = !lcuStatus.connected,
 ): Promise<RecentNetworkAnalysis> => {
   const players = Array.from(
     new Map(
@@ -2558,7 +2577,7 @@ export const loadRecentTeamAnalysis = async (
   });
 
   // 举报记录不是首屏最近 10 场分析的前置条件，与缓存读取并行执行。
-  const moderationPromise = loadModerationMap(players);
+  const moderationPromise = loadModerationMap(players, !localOnly);
   const teamEvidencePromise = Promise.all([
     loadTeamPartyEvidence(friendList, queueId),
     loadTeamPartyEvidence(enemyList, queueId),
@@ -2566,7 +2585,7 @@ export const loadRecentTeamAnalysis = async (
   const snapshots = await mapWithConcurrency(
     players,
     HISTORY_CONCURRENCY,
-    (player) => loadPlayerHistory(player, queueId),
+    (player) => loadPlayerHistory(player, queueId, localOnly),
     (index) => {
       onProgress?.({
         stage: "cache",
@@ -2604,7 +2623,7 @@ export const loadRecentTeamAnalysis = async (
     message: "缓存历史关系已分析，正在核验当前模式最近5局",
   });
 
-  const hydrationEntries = players
+  const hydrationEntries = (localOnly ? [] : players)
     .map((player) => {
       const modeKey = modeForQueue(queueId);
       const entry = queueHydration.get(historyKey(player.puuid, modeKey));

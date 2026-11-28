@@ -5,6 +5,7 @@ import MatchMain from "./components/matchMain.vue";
 import HistorySyncStrip from "./components/historySyncStrip.vue";
 import useMatchStore from "@/queryMatch/store";
 import {
+    NSkeleton,
     NCard,
     NResult,
     NDrawer,
@@ -30,7 +31,11 @@ import { ParticipantsInfo } from "@/queryMatch/utils/MatchDetail";
 const MatchContent = defineAsyncComponent(
     () => import("@/queryMatch/common/matchContent.vue"),
 );
-import LoadingAnime from "@/queryMatch/components/loadingAnime.vue";
+import { initLcuStatus, lcuStatus, type LcuSnapshot } from "@/utils/lcuStatus";
+import { querySummonerInfo } from "@/lcu/aboutSummoner";
+import { clearMatchPartyCache } from "./composables/useMatchPartyAnalysis";
+import { clearRecentAnalysisCache } from "@/recentMatch/utils/recentAnalytics";
+import { resetDatabaseCache } from "@/recentMatch/utils/databaseCache";
 import { readLocalSumInfo } from "@/utils/localSumInfo";
 import {
     MatchItemTypes,
@@ -52,7 +57,7 @@ const blackMatchDrawer = ref(false);
 const blackMatchDetails: Ref<[ParticipantsInfo, number] | null> = ref(null);
 // activeTab 提升到 store 里，让历史分析面板里的可点击玩家 ID
 // 在切换召唤师后能直接写回 "matches"。
-let stopInitHome: (() => void) | null = null;
+const stops: (() => void)[] = [];
 
 const historicalMatches = computed<MatchItemTypes[]>(() => {
     const matches =
@@ -101,28 +106,55 @@ onBeforeMount(() => {
 });
 
 onMounted(async () => {
-    // 兜底：用户从未切到首页 / 客户端已登录但没进入战绩 tab 时，
-    // 也由主窗口挂载触发一次 init()，启动后台历史缓存同步。
-    // init() 内部用 queryRequestId 防重入，多触发一次只会浪费一次首屏拉取。
-    const localSum = readLocalSumInfo();
-    if (
-        localSum.puuid &&
-        matchStore.sumInfo === null &&
-        !matchStore.matchLoading
-    ) {
-        await matchStore.init();
-    }
-
-    stopInitHome = await listen("initHome", () => {
-        if (localStorage.getItem("queSumMatch") === null) {
-            void matchStore.init();
+    await initLcuStatus();
+    const navigate = (p: { puuid?: string; summonerId?: number; summonerName?: string }) => {
+        matchStore.setActiveTab("matches");
+        return matchStore.init({ ...p, fallbackName: p.summonerName });
+    };
+    stops.push(await listen<Parameters<typeof navigate>[0]>("navigate_summoner", ({payload}) => void navigate(payload)));
+    let accountVersion = 0;
+    const refreshAccount = async () => {
+        const version = ++accountVersion;
+        if (!lcuStatus.connected) return;
+        const previous = readLocalSumInfo();
+        const current = await querySummonerInfo();
+        if (!current || version !== accountVersion || !lcuStatus.connected) return;
+        if (previous.puuid !== current.puuid || previous.newPlatformId !== lcuStatus.region || !matchStore.sumInfo) {
+            clearMatchPartyCache("account changed");
+            clearRecentAnalysisCache();
+            resetDatabaseCache("account changed");
+            await matchStore.init();
+        } else if (current.puuid === matchStore.sumInfo.info.puuid) {
+            await matchStore.refreshFirstPage(current.puuid, matchStore.queryRequestId);
         }
-    });
+    };
+    stops.push(await listen<LcuSnapshot>("lcu_connection_changed", ({ payload }) => {
+        if (payload.phase === "connected") void refreshAccount();
+        else {
+            ++accountVersion;
+            const puuid = matchStore.sumInfo?.info.puuid;
+            if (payload.phase === "disconnected" && puuid && matchStore.filter === 0) {
+                void matchStore.refreshMatchAvailableCount(puuid);
+            }
+        }
+    }));
+    stops.push(await listen("lcu_account_changed", refreshAccount));
+    const pending = localStorage.getItem("pendingSummoner");
+    if (pending) {
+        localStorage.removeItem("pendingSummoner");
+        try { await navigate(JSON.parse(pending)); } catch { /* stale window navigation */ }
+    }
 });
-
-onBeforeUnmount(() => {
-    stopInitHome?.();
-});
+onBeforeUnmount(() => stops.forEach(stop => stop()));
+let trendRequest = 0;
+async function openTrend(gameId: number) {
+    const request = ++trendRequest;
+    const id = matchStore.summonerId, puuid = matchStore.sumInfo?.info.puuid;
+    const detail = await matchStore.queryMatchDetail(gameId, id, puuid);
+    if (detail && request === trendRequest && puuid === matchStore.sumInfo?.info.puuid) {
+        blackMatchDetails.value = [detail,id]; blackMatchDrawer.value = true;
+    }
+}
 
 const handleBlackListMatch = async (isQueryRecord: string) => {
     const localSumInfo = readLocalSumInfo();
@@ -159,14 +191,14 @@ const clearBlackMatch = () => {
         <div class="query-workspace">
             <summoner-info-view
                 v-if="matchStore.sumInfo"
-                :key="matchStore.summonerId"
+                :key="matchStore.sumInfo.info.puuid"
                 :sum-info="matchStore.sumInfo"
                 class="query-profile"
             />
             <div class="query-profile" v-else></div>
             <div class="query-results">
                 <n-card
-                    v-if="!matchStore.matchLoading"
+                    v-if="!matchStore.matchLoading || matchStore.matchList?.length"
                     class="query-result-card shadow"
                     size="small"
                     content-style="padding:0 0 0 12px"
@@ -212,7 +244,7 @@ const clearBlackMatch = () => {
                             <history-analytics-panel
                                 v-if="analysisPlayer"
                                 :key="analysisPlayer.puuid"
-                                :player="analysisPlayer"
+                                :player="analysisPlayer" @open-detail="openTrend"
                             />
                             <div
                                 v-else
@@ -233,7 +265,7 @@ const clearBlackMatch = () => {
                     size="small"
                     content-style="padding:0 0 0 12px"
                 >
-                    <loading-anime />
+                    <div class="p-3 grid gap-2"><n-skeleton v-for="row in 8" :key="row" height="42px" /></div>
                 </n-card>
             </div>
         </div>
@@ -251,7 +283,7 @@ const clearBlackMatch = () => {
             v-if="blackMatchDetails"
         >
             <match-content
-                :queue-id="blackMatchDetails[0].queueId"
+                :game-id="blackMatchDetails[0].gameId" :queue-id="blackMatchDetails[0].queueId"
                 :header-info="blackMatchDetails[0].headerInfo"
                 :team-two="blackMatchDetails[0].teamTwo"
                 :summoner-id="blackMatchDetails[1]"

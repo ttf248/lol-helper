@@ -15,6 +15,7 @@ export interface MaxValueList {
 }
 
 export interface SumDetail {
+  puuid: string;
   name: string;
   champImgUrl: string;
   champLevel: number;

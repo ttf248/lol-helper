@@ -1,3 +1,5 @@
+import { lcuStatus } from "@/utils/lcuStatus";
+import { readConfigSetting } from "@/background/utils/config";
 import {BlacklistListTypes, Hater, UserInfos} from "@/main/views/record/blackListTypes";
 import {fetch} from "@tauri-apps/plugin-http";
 import { logger } from "@/utils/logger";
@@ -118,15 +120,26 @@ export const requestFetch = async <T>(url: string, method: string, body?: string
 
 const BLACKLIST_TIMEOUT_MS = 2500;
 
-const blacklistServe = <T>(
+let moderationFailures = 0;
+let moderationCooldown = 0;
+export const canRefreshModeration = () => lcuStatus.connected && readConfigSetting().enableRemoteModeration && Date.now() >= moderationCooldown;
+const blacklistServe = async <T>(
   config: BlacklistConfig,
-): Promise<BlacklistResponse<T> | null> =>
-  requestFetch<BlacklistResponse<T>>(
+): Promise<BlacklistResponse<T> | null> => {
+  if (!canRefreshModeration()) return null;
+  const response = await requestFetch<BlacklistResponse<T>>(
     "http://121.40.58.64:8412" + config.url,
     config.method,
     JSON.stringify(config?.data),
     BLACKLIST_TIMEOUT_MS,
   ).catch(() => null);
+  if (response !== null && response.code === 0) moderationFailures = 0;
+  else if (++moderationFailures >= 2) {
+    moderationCooldown = Date.now() + 600_000;
+    moderationFailures = 0;
+  }
+  return response;
+};
 
 
 export const findPlayerByPlayerId = async (

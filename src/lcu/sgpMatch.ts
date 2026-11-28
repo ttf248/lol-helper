@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
-import { sumInfoTypes } from "@/lcu/types/SummonerTypes";
+import { lcuStatus } from "@/utils/lcuStatus";
+import { readLocalSumInfo } from "@/utils/localSumInfo";
 import { SgpServers } from "@/resources/areaList";
 import { GamesBySgp, Participant } from "./types/queryMatchSgpGameTypes";
 import { logger } from "@/utils/logger";
@@ -24,7 +25,16 @@ export class SgpMatchHistoryService {
 	 */
 	constructor(private _tokenProvider: () => Promise<string | null>) {}
 
-	private getToken = async (): Promise<string | null> => {
+	private authGeneration = 0;
+    invalidateAuth(reason: string) {
+        this.authGeneration++;
+        this._cachedToken = null;
+        this._tokenRequest = null;
+        this.sgpBaseUrl = null;
+        logger.debug({ tag: "lcu.sgp", message: "区域凭证失效", context: { reason } });
+    }
+
+    private getToken = async (): Promise<string | null> => {
 		if (this._cachedToken) {
 			logger.debug({
 				tag: "lcu.sgp",
@@ -47,7 +57,9 @@ export class SgpMatchHistoryService {
 			message: "SGP token 拉取发起",
 			context: { purpose: "刷新 entitlements token 供 SGP 鉴权" },
 		});
+		const generation = this.authGeneration;
 		this._tokenRequest = this._tokenProvider().then((token) => {
+			if (generation !== this.authGeneration) return null;
 			if (token) this._cachedToken = token;
 			logger.info({
 				tag: "lcu.sgp",
@@ -61,7 +73,7 @@ export class SgpMatchHistoryService {
 			});
 			return token;
 		}).finally(() => {
-			this._tokenRequest = null;
+			if (generation === this.authGeneration) this._tokenRequest = null;
 		});
 		return this._tokenRequest;
 	};
@@ -73,25 +85,9 @@ export class SgpMatchHistoryService {
 	 */
 
 	private getBaseUrl() {
-		let localSumInfo: sumInfoTypes | null;
-		try {
-			localSumInfo = JSON.parse(
-				localStorage.getItem("sumInfo") || "null",
-			) as sumInfoTypes | null;
-		} catch {
-			return null;
-		}
-
-		if (!localSumInfo) {
-			return null;
-		}
-
-		const sgpServer = SgpServers[localSumInfo.newPlatformId];
-		if (sgpServer === undefined) {
-			return null;
-		}
-		return sgpServer.matchHistory;
-	}
+        const region = lcuStatus.region || readLocalSumInfo().newPlatformId;
+        return region ? SgpServers[region]?.matchHistory : null;
+    }
 
 	private fetchJsonWithTimeout = async <T = unknown>(
 		url: string,
@@ -111,7 +107,7 @@ export class SgpMatchHistoryService {
 				status: result.status,
 			},
 			body,
-			data: JSON.parse(body) as T,
+			data: (result.status >= 200 && result.status < 300 ? JSON.parse(body) : null) as T,
 		};
 	};
 
@@ -137,6 +133,7 @@ export class SgpMatchHistoryService {
 		params: SgpRequestParams,
 		fullParticipants: boolean,
 	): Promise<GamesBySgp[]> {
+		const generation = this.authGeneration;
 		const token = this._cachedToken || await this.getToken();
 		if (!token) {
 			throw new Error("Failed to fetch SGP entitlement token");
@@ -146,7 +143,7 @@ export class SgpMatchHistoryService {
 			return await this._doRequest(params, token, fullParticipants);
 		} catch (error) {
 			// 只有令牌过期才刷新重试；网络超时等错误应尽快交给界面处理。
-			if (!this.isUnauthorizedError(error)) {
+			if (generation !== this.authGeneration || !this.isUnauthorizedError(error)) {
 				throw error;
 			}
 
@@ -184,6 +181,7 @@ export class SgpMatchHistoryService {
 		token: string,
 		fullParticipants = false,
 	): Promise<GamesBySgp[]> {
+		const generation = this.authGeneration;
 		if (this.sgpBaseUrl === null) {
 			const baseUrl = this.getBaseUrl();
 			if (!baseUrl) {
@@ -237,6 +235,7 @@ export class SgpMatchHistoryService {
 		const { response, body, data } = await this.fetchJsonWithTimeout<{
 			games?: unknown;
 		}>(url, token);
+        if (generation !== this.authGeneration) throw new Error("SGP session changed");
 
 		const bodyChars = body.length;
 		if (response.ok && bodyChars > 0) {
@@ -276,7 +275,7 @@ export class SgpMatchHistoryService {
 					},
 				});
 			}
-			throw new Error(`SGP_HTTP_ERROR_${response.status}: ${body.slice(0, 500)}`);
+			throw new Error(`SGP_HTTP_ERROR_${response.status}`);
 		}
 
 		if (!Array.isArray(data?.games)) {

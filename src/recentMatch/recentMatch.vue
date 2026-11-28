@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, reactive, ref, Ref } from "vue";
+import { computed, defineAsyncComponent, onMounted, onBeforeUnmount, reactive, ref, Ref } from "vue";
 import QuerySummoner from "@/recentMatch/utils/querySummoner";
 import Dashboard from "@/recentMatch/components/dashboard.vue";
 import RecentMatchList from "@/recentMatch/components/recentMatchList.vue";
@@ -23,10 +23,13 @@ const MatchContent = defineAsyncComponent(
 );
 import MatchDetails from "@/queryMatch/utils/matchDetails";
 import { ParticipantsInfo } from "@/queryMatch/utils/MatchDetail";
-import { NDrawer, NResult } from "naive-ui";
-import NullPage from "@/recentMatch/components/nullPage.vue";
-import { emitTo, once } from "@tauri-apps/api/event";
-import { window } from "@tauri-apps/api";
+import { NDrawer, NResult, NSkeleton, NButton, NSpin } from "naive-ui";
+import { replayRoster, resolvePanelRoster, teamWinRate } from "./utils/panel";
+import { readLocalSumInfo } from "@/utils/localSumInfo";
+import { assetUrl } from "@/utils/assetUrl";
+import { getCachedSessionByLcuGameId, getCachedGameDetail, type CachedSessionPlayerPick } from "./utils/databaseCache";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { listen } from "@tauri-apps/api/event";
 import ChampInfo from "@/recentMatch/components/champInfo.vue";
 import { requestFetch } from "@/main/utils/request.ts";
 import {
@@ -50,12 +53,14 @@ import { MATCH_HISTORY_ENDPOINT_LABELS } from "@/lcu/aboutMatch";
 const querySummoner = new QuerySummoner();
 const queryMatch = new QueryMatch();
 
-const isLcuErr = ref(true);
+const viewState = ref<"loading" | "ready" | "error" | "replay">("loading");
+const replayGameId = ref<number | null>(Number(new URLSearchParams(location.search).get("replayGameId")) || null);
+let generation = 0, detailVersion = 0;
+const detailLoading = ref(false);
 const friendList: Ref<RecentSumInfo[]> = ref([]);
 const enemyList: Ref<RecentSumInfo[]> = ref([]);
 const queueId: Ref<number> = ref(0);
-const winCount = ref({ friend: [0, 0], enemy: [0, 0] });
-const isFriCount = ref(true);
+const winCount = computed(() => ({ friend: teamWinRate(friendList.value), enemy: teamWinRate(enemyList.value) }));
 const recentAnalysisLoading = ref(false);
 const isNetworkModal = ref(false);
 const networkAnalysis: Ref<RecentNetworkAnalysis | null> = ref(null);
@@ -94,20 +99,38 @@ const isChampInfo = ref(false);
 const champInfo: Ref<{ info: null | ChampTinyTypes; list: ChampInfoTypes[] }> =
     ref({ info: null, list: [] });
 
-once("matchListCache", () => {
+const stops: (() => void)[] = [];
+onMounted(async () => {
+    stops.push(await listen<number>("load_replay_game", ({payload}) => { replayGameId.value = payload; init(); }));
+    stops.push(await listen("recent_match_reload", () => { replayGameId.value = null; init(); }));
+    stops.push(await listen("hide_live_panel", () => { if (!replayGameId.value) void getCurrentWindow().hide(); }));
     init();
 });
+onBeforeUnmount(() => { ++generation; stops.forEach(stop => stop()); });
 
-onMounted(() => {
-    window.Window.getByLabel("mainWindow").then((win) => {
-        if (win !== null) {
-            emitTo("mainWindow", "cacheMatchList", "getMatchList");
-        }
-    });
-});
+async function loadReplay(gameId: number) {
+    const self = readLocalSumInfo().puuid;
+    const session = await getCachedSessionByLcuGameId(gameId);
+    const fromSession = session && replayRoster(gameId, session.queueId, session.picks, self);
+    if (fromSession) return fromSession;
+    const detail = await getCachedGameDetail(gameId);
+    for (const payload of [detail?.rawPayloadSgp, detail?.rawPayload]) {
+        type Participant = CachedSessionPlayerPick & { participantId: number; riotIdGameName?: string };
+        const game = payload as { queueId: number; participants?: Participant[]; participantIdentities?: {participantId: number; player: Participant}[] } | null;
+        if (!Array.isArray(game?.participants)) continue;
+        const picks = game.participants.map(p => ({
+            ...game.participantIdentities?.find(i => i.participantId === p.participantId)?.player,
+            ...p, gameName: p.riotIdGameName || p.gameName || game.participantIdentities?.find(i => i.participantId === p.participantId)?.player.gameName,
+        }));
+        const roster = replayRoster(gameId, game.queueId, picks, self);
+        if (roster) return roster;
+    }
+    return null;
+}
 
-const queryAllSumInfo = async (): Promise<RecentAllSumInfo | null> =>
+const queryAllSumInfo = async (version: number): Promise<RecentAllSumInfo | null> =>
     querySummoner.fromLcuQuery((progress: CurrentMatchProgress) => {
+        if (version !== generation) return;
         setLoadingState({
             stage: "players",
             completed: progress.loaded,
@@ -144,16 +167,13 @@ const commitHistoryResult = (
     onComplete?: () => void,
 ) => {
     const targetList = isFri ? friendList.value : enemyList.value;
-    const countList = isFri ? winCount.value.friend : winCount.value.enemy;
     const oldIndex = targetList.findIndex((item) => item.puuid === summoner.puuid);
-    const matchList = normalizeMatchList(result[0]);
+    const matchList = normalizeMatchList(result[0]).slice(0, HISTORY_PANEL_PREVIEW_COUNT);
 
     // 胜场和总场次始终从去重后的最终列表重算，不能信任不同数据源
     // 合并前的数量，否则边界重复会污染顶部的队伍胜率。
     summoner.matchList = matchList;
     summoner.historyStatus = result[2];
-    countList[0] += matchList.filter((match) => match.isWin).length;
-    countList[1] += matchList.length;
     if (oldIndex >= 0) {
         targetList[oldIndex] = summoner;
     } else {
@@ -166,34 +186,39 @@ const commitHistoryResult = (
 const init = () => {
     // 面板刷新时清理上一轮结果，避免胜场和进度重复累计。
     // 历史分析缓存也必须在新一局重新建立，避免复用上一局的玩家快照。
+    const version = ++generation;
+    const replay = replayGameId.value;
+    viewState.value = "loading";
+    isDetailModal.value = false;
+    ++detailVersion;
     clearRecentAnalysisCache();
     friendList.value = [];
     enemyList.value = [];
-    winCount.value = { friend: [0, 0], enemy: [0, 0] };
     networkAnalysis.value = null;
     recentAnalysisLoading.value = false;
     setLoadingState({
         stage: "players",
         completed: 0,
         total: 10,
-        message: "正在读取本局玩家",
-        detail: "正在连接游戏数据接口…",
+        message: replay ? "正在读取复盘阵容" : "正在读取本局玩家",
+        detail: replay ? "正在读取本地对局缓存…" : "正在连接游戏数据接口…",
     });
 
     void (async () => {
         try {
-            const allSumInfo = await queryAllSumInfo();
+            const allSumInfo = await resolvePanelRoster(replay, loadReplay, () => queryAllSumInfo(version));
+            if (version !== generation) return;
             if (allSumInfo === null) {
-                isLcuErr.value = true;
+                viewState.value = "error";
                 setLoadingState({
                     stage: "error",
                     message: "本局玩家读取失败",
-                    detail: "未取得 LCU 对局数据，请确认游戏仍在加载或已进入对局。",
+                    detail: replay ? "本地缓存缺少完整十人阵容。" : "未取得 LCU 对局数据，请确认游戏仍在加载或已进入对局。",
                 });
                 return;
             }
 
-            isLcuErr.value = false;
+            viewState.value = replay ? "replay" : "ready";
             queueId.value = allSumInfo.queueId;
             // 先把当前已识别的玩家渲染出来，历史接口不再阻塞本局阵容显示。
             friendList.value = allSumInfo.friendList;
@@ -203,8 +228,8 @@ const init = () => {
                 stage: "history",
                 completed: 0,
                 total: Math.max(playerTotal, 10),
-                message: "正在读取缓存并校验服务器最新战绩",
-                detail: playerTotal < 10
+                message: replay ? "正在读取本地战绩" : "正在读取缓存并校验服务器最新战绩",
+                detail: replay ? "按复盘阵容读取每名玩家的本地战绩。" : playerTotal < 10
                     ? `当前已识别 ${playerTotal}/10 人，先显示已有玩家。`
                     : `每名玩家仅消费本地 PG 缓存；本地无缓存时拉取服务器最近 1 页（最多 ${HISTORY_FRIEND_FALLBACK_LIMIT} 场）作为兜底。`,
             });
@@ -216,7 +241,7 @@ const init = () => {
                     stage: "history",
                     completed: completedHistory,
                     total: Math.max(playerTotal, 10),
-                    message: "正在读取缓存并校验服务器最新战绩",
+                    message: replay ? "正在读取本地战绩" : "正在读取缓存并校验服务器最新战绩",
                     detail: `${completedHistory}/${playerTotal} 名玩家的基础战绩已完成。`,
                 });
             };
@@ -229,18 +254,17 @@ const init = () => {
                     allSumInfo.friendList,
                     allSumInfo.queueId,
                     true,
-                    onHistoryComplete,
+                    version, Boolean(replay), onHistoryComplete,
                 ),
                 getCompleteSumInfo(
                     allSumInfo.enemyList,
                     allSumInfo.queueId,
                     false,
-                    onHistoryComplete,
+                    version, Boolean(replay), onHistoryComplete,
                 ),
             ]);
 
-            isFriCount.value =
-                winCount.value.friend[0] >= winCount.value.enemy[0];
+            if (version !== generation) return;
             applyFastRecentAnalysis([
                 ...friendList.value,
                 ...enemyList.value,
@@ -252,21 +276,23 @@ const init = () => {
                 allSumInfo.queueId,
                 allSumInfo.currentGameId,
                 (progress: RecentAnalysisProgress) => {
+                    if (version !== generation) return;
                     setLoadingState({
                         stage: progress.stage === "cache" ? "history" : progress.stage,
                         completed: progress.completed,
                         total: progress.total,
                         message: progress.message,
                         detail: progress.stage === "full"
-                            ? `${progress.completed}/${progress.total} 名玩家已完成服务器兜底与本地缓存合并。`
+                            ? `${progress.completed}/${progress.total} 名玩家已完成战绩汇总。`
                             : `最近 ${HISTORY_PANEL_PREVIEW_COUNT} 场个人战绩已可查看；组队初筛使用当前模式最近5局（含当前），后台继续核验最新窗口。`,
                     });
-                },
+                }, Boolean(replay),
             )
                 .then((analysis) => {
-                    networkAnalysis.value = analysis;
+                    if (version === generation) networkAnalysis.value = analysis;
                 })
                 .catch((error) => {
+                    if (version !== generation) return;
                     logger.error({
                         tag: "recent.analysis_panel",
                         message: "加载最近团队分析失败",
@@ -279,15 +305,16 @@ const init = () => {
                     });
                 })
                 .finally(() => {
-                    recentAnalysisLoading.value = false;
+                    if (version === generation) recentAnalysisLoading.value = false;
                 });
         } catch (error) {
+            if (version !== generation) return;
             logger.error({
                 tag: "recent.analysis_panel",
                 message: "初始化最近对局面板失败",
                 context: { error: String(error).slice(0, 200) },
             });
-            isLcuErr.value = true;
+            viewState.value = "error";
             setLoadingState({
                 stage: "error",
                 message: "对局数据加载失败",
@@ -301,6 +328,7 @@ const getCompleteSumInfo = async (
     sumInfos: RecentSumInfo[],
     queueId: number,
     isFri: boolean,
+    version: number, localOnly: boolean,
     onComplete?: () => void,
 ) => {
     await Promise.all(
@@ -309,7 +337,9 @@ const getCompleteSumInfo = async (
                 summoner.puuid,
                 queueId,
                 summoner.summonerId,
+                localOnly,
             );
+            if (version !== generation) return;
             commitHistoryResult(summoner, result, isFri, onComplete);
         }),
     );
@@ -319,17 +349,26 @@ const openDetailDrawer = async (
     gameId: number,
     summonerId: number,
     isFri: boolean,
-    champId: number,
+    champId: number, puuid?: string,
 ) => {
+    const request = ++detailVersion;
+    isChampInfo.value = false;
+    participantsInfo.value = null;
+    detailLoading.value = false;
     isDetailModalLeft.value = isFri;
     if (gameId === 0 && summonerId === 0) {
         isChampInfo.value = true;
         isDetailModal.value = true;
-        await getChampInfoList(champId);
+        champInfo.value = {info: null, list: []};
+        await getChampInfoList(champId, request);
         return;
     }
 
-    const matchInfo = await matchDetials.queryGameDetail(gameId, summonerId);
+    detailLoading.value = true;
+    isDetailModal.value = true;
+    const matchInfo = await matchDetials.queryGameDetail(gameId, summonerId, puuid, !!replayGameId.value).catch(() => null);
+    if (request !== detailVersion) return;
+    detailLoading.value = false;
     if (matchInfo !== null) {
         currentId.value = summonerId;
         participantsInfo.value = matchInfo;
@@ -346,7 +385,7 @@ const applyChampPayload = (payload: ChampPayload) => {
     if (!payload?.spells) return false;
     const info: ChampTinyTypes = {
         name: payload.hero.name + " " + payload.hero.title,
-        alias: `https://game.gtimg.cn/images/lol/act/img/champion/${payload.hero.alias}.png`,
+        alias: assetUrl("champion", `${payload.hero.alias}.png`),
         roles: payload.hero.roles,
     };
     champInfo.value.info = info;
@@ -362,17 +401,19 @@ const applyChampPayload = (payload: ChampPayload) => {
     return true;
 };
 
-const getChampInfoList = async (champId: number) => {
+const getChampInfoList = async (champId: number, request: number) => {
     try {
         // PG 优先：点过的英雄不再走 gtimg.com 跨域 HTTPS。
         const cached = await getCachedChampionDetail(champId);
+        if (request !== detailVersion) return;
         if (cached && applyChampPayload(cached.payload as ChampPayload)) {
             return;
         }
+        if (replayGameId.value || navigator.onLine === false) return;
         const url = `https://game.gtimg.cn/images/lol/act/img/js/hero/${champId}.js?ts=2893692`;
         const res = await requestFetch<unknown>(url, "GET");
         if (res !== null && (res as { spells?: unknown })?.spells) {
-            applyChampPayload(res as ChampPayload);
+            if (request === detailVersion) applyChampPayload(res as ChampPayload);
             await cacheChampionDetail(champId, res);
         }
     } catch (error) {
@@ -392,14 +433,17 @@ const getChampInfoList = async (champId: number) => {
             class="recent-dashboard"
             @open-network="isNetworkModal = true"
             :win-count="winCount"
-            :is-fri-count="isFriCount"
+            :replay-game-id="replayGameId" @refresh="init"
             :queue-id="queueId"
             :analysis-loading="recentAnalysisLoading"
             :loading-state="loadingState"
             :history-source-labels="historySourceLabels"
         />
 
-        <null-page v-if="isLcuErr" />
+        <div v-if="viewState === 'loading'" class="roster-skeleton"><n-skeleton v-for="i in 10" :key="i" height="210px" /></div>
+        <n-result v-else-if="viewState === 'error'" status="info" title="无法读取对局" :description="loadingState.detail">
+            <template #footer><n-button @click="init">重试</n-button></template>
+        </n-result>
 
         <div v-else class="team-columns">
             <recent-match-list
@@ -443,7 +487,9 @@ const getChampInfoList = async (champId: number) => {
                 :champ-tiny="champInfo.info"
             />
 
+            <n-spin v-else-if="detailLoading" description="正在读取对局详情" />
             <match-content
+                :game-id="participantsInfo?.gameId"
                 v-else-if="participantsInfo !== null"
                 :header-info="participantsInfo.headerInfo"
                 :team-one="participantsInfo.teamOne"

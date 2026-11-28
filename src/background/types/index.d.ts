@@ -1,5 +1,6 @@
 export interface ConfigSettingTypes {
   theme: string;
+  enableRemoteModeration: boolean;
   isGameInWindow: boolean;
   isGameInTips: boolean;
   lolTracker: number;

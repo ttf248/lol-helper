@@ -222,6 +222,8 @@ export interface HistoryMetricSummary {
 }
 
 export interface HistoryChampionStat {
+  damageTakenPerMinute: number | null;
+  goldPerMinute: number | null;
   championId: number;
   games: number;
   wins: number;
@@ -258,6 +260,9 @@ export interface HistoryTrendPoint {
 }
 
 export interface HistoryAnalysisInsight {
+  championId: number | null;
+  positionKey: string | null;
+  unit: string | null;
   kind: "difference" | "champion" | "position" | "quality";
   title: string;
   detail: string;
@@ -421,6 +426,7 @@ export interface PartyGroupAnalysis {
    * 未提供时按 historicalGames 回退。
    */
   minMemberFrequency?: number;
+  fullTeamGames?: number;
 }
 
 export interface TeammateSynergyStats {
@@ -491,6 +497,7 @@ export interface RecentNetworkEdge {
   sameTeamGames: number;
   opposedGames: number;
   sourceWins: number;
+  sameTeamWins: number;
   targetWins: number;
 }
 

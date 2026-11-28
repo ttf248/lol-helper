@@ -42,8 +42,8 @@ const detailSourceTitle = computed(() => {
   const source = matchStore.participantsInfo?.dataSource
   return source ? MATCH_HISTORY_ENDPOINT_PATHS[source] : ""
 })
-const searchSum = (summonerId: number) => {
-  matchStore.init(summonerId)
+const searchSum = (target: import("@/queryMatch/store").SummonerInitTarget) => {
+  matchStore.init(target)
 }
 </script>
 

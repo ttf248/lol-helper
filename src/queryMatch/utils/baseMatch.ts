@@ -1,4 +1,5 @@
-import { querySummonerInfo } from "@/lcu/aboutSummoner";
+import { lcuStatus } from "@/utils/lcuStatus";
+import { querySummonerByPuuid, querySummonerInfo } from "@/lcu/aboutSummoner";
 import { Games, SimpleMatchDetailsTypes } from "@/lcu/types/queryMatchLcuTypes";
 import {
     MatchHistoryEndpoint,
@@ -8,11 +9,11 @@ import {
 } from "@/lcu/aboutMatch";
 import { queryGameType } from "@/lcu/utils";
 import { GamesBySgp } from "@/lcu/types/queryMatchSgpGameTypes";
-import { sumInfoTypes } from "@/lcu/types/SummonerTypes";
 import {
     cacheHistory,
     getCachedHistory,
     getCachedHistoryPage,
+    getCachedPlayerSummary,
 } from "@/recentMatch/utils/databaseCache";
 import {
     normalizeHistoryGame,
@@ -24,7 +25,6 @@ import {
 } from "@/recentMatch/utils/historyData";
 import { modeForQueue, MatchModeKey } from "@/recentMatch/utils/matchMode";
 import {
-    HISTORY_CACHE_PAGE_SIZE,
     HISTORY_CACHE_SYNC_LIMIT,
     HISTORY_COLD_START_PAGES,
     HISTORY_PLAYER_MAX_GAMES,
@@ -52,7 +52,6 @@ export interface ProcessedMatchHistory {
 
 // 分页和模式筛选共享最近服务器窗口。短 TTL 内翻页/切换模式不应重复
 // 请求相同的服务器窗口，也不应重复把同一批数据写入 PostgreSQL。
-const SERVER_HISTORY_CACHE_TTL_MS = 30_000;
 
 // 记录上次写入 PG 的内容指纹。同 PUUID + modeKey 在两次同步之间 gameId
 // 列表未变化时跳过 cacheHistory 调用，省掉 IPC + UPSERT 往返。写入完成后
@@ -66,18 +65,6 @@ export interface HistoryCacheSyncResult extends HistoryCacheSyncStatus {}
 
 export default class BaseMatch {
     public summonerId = 0;
-    private recentServerHistory = new Map<
-        string,
-        {
-            games: (Games | GamesBySgp)[];
-            source: MatchHistorySource;
-            sourceEndpoints: MatchHistoryEndpoint[];
-            fetchedAt: number;
-            serverLimit: number;
-            totalCount: number | null;
-        }
-    >();
-
     private syncRecentServerHistory = async (
         puuid: string,
         serverLimit: number,
@@ -93,17 +80,6 @@ export default class BaseMatch {
             0,
             serverLimit,
         );
-        const cacheKey = `${puuid}|${serverLimit}`;
-        if (result) {
-            this.recentServerHistory.set(cacheKey, {
-                games: result.games,
-                source: result.source,
-                sourceEndpoints: result.endpoints,
-                fetchedAt: Date.now(),
-                serverLimit,
-                totalCount: result.totalCount,
-            });
-        }
         return {
             games: result?.games ?? [],
             source: result?.source ?? null,
@@ -215,8 +191,8 @@ export default class BaseMatch {
         return results.every(Boolean);
     };
 
-    public gerSummonerInfo = async (summonerId?: number) => {
-        const summonerInfo = await querySummonerInfo(summonerId);
+    public gerSummonerInfo = async (summonerId?: number, name?: string, puuid?: string) => {
+        const summonerInfo = puuid ? await querySummonerByPuuid(puuid, name) : await querySummonerInfo(summonerId, name);
         if (summonerInfo !== null) {
             // 查询其它玩家时也同步当前实例的目标 ID，避免把缓存归属写成
             // 上一次打开的本地玩家。
@@ -232,105 +208,34 @@ export default class BaseMatch {
         endIndex: number,
         serverLimit: number = HISTORY_SERVER_PAGE_SIZE,
     ): Promise<ProcessedMatchHistory | null> => {
-        // 写入玩家id
-        const localSumInfo: Partial<sumInfoTypes> = readLocalSumInfo();
-        if (this.summonerId === 0) {
-            this.summonerId = localSumInfo.summonerId || 0;
-        }
-
-        const requestedCount = Math.max(0, endIndex - begIndex);
-        logger.info({
-            tag: "home.history",
-            message: "首页列表读取发起",
-            context: {
-                purpose: "首页战绩列表读取（缓存优先 + 服务器最近一页合并）",
-                puuid,
-                beg_index: begIndex,
-                end_index: endIndex,
-                requested_count: requestedCount,
-                server_limit: serverLimit,
-                summoner_id: this.summonerId,
-            },
-        });
-        if (requestedCount <= 0) {
+        const limit = Math.max(0, endIndex - begIndex);
+        const [games, summary] = await Promise.all([
+            getCachedHistory({ puuid, offset: begIndex, limit }),
+            getCachedPlayerSummary(puuid),
+        ]);
+        if (games.length || !lcuStatus.connected || !limit) {
             return {
-                matches: [],
-                source: null,
-                sourceEndpoints: [],
-                localCacheUsed: false,
-                availableCount: 0,
-                totalCount: null,
+                matches: this.getSimpleMatchList(games, puuid), source: "postgres",
+                sourceEndpoints: [], localCacheUsed: games.length > 0,
+                availableCount: summary.matches, totalCount: lcuStatus.connected ? null : summary.matches,
             };
         }
-
-        // 读取本地最新 100 场，再只请求服务器最近一页。服务器结果会
-        // 按 gameId 覆盖/补充缓存，最终固定按时间排序后再取页面。
-        const cachedGames = await getCachedHistory({
-            puuid,
-            limit: HISTORY_CACHE_PAGE_SIZE,
-            offset: 0,
-        });
-        // 列表路径只同步最近 20 场，分析面板路径按调用方的窗口同步；不同
-        // serverLimit 各自维护一份 TTL 窗口，避免主窗口首屏重复请求。
-        const serverHistory = this.recentServerHistory.get(
-            `${puuid}|${serverLimit}`,
-        );
-        const shouldSync =
-            !serverHistory ||
-            Date.now() - serverHistory.fetchedAt >= SERVER_HISTORY_CACHE_TTL_MS;
-        const synced =
-            shouldSync
-                ? await this.syncRecentServerHistory(puuid, serverLimit)
-                : {
-                      games: serverHistory.games,
-                      source: serverHistory.source,
-                      sourceEndpoints: serverHistory.sourceEndpoints,
-                      failed: false,
-                      totalCount: serverHistory.totalCount,
-                  };
-        const mergedGames = this.mergeHistoryGames(
-            cachedGames,
-            synced.games,
-            HISTORY_CACHE_PAGE_SIZE,
-            synced.source || "interface",
-        );
-        const cachedMatches = mergedGames
-            .map((game) => this.getSimpleCachedMatch(game, puuid))
-            .filter(
-                (match): match is SimpleMatchDetailsTypes => match !== null,
-            );
-        const pageMatches = cachedMatches.slice(begIndex, endIndex);
-
-        if (synced.failed && mergedGames.length === 0) {
-            return null;
-        }
-        if (shouldSync && synced.games.length > 0 && synced.source) {
-            // 历史查询面板也负责回填统一分析缓存，后续首页、分页和
-            // 模式分析都可以复用已经拉取的 participant 数据。
-            this.cacheNormalizedGames(
-                puuid,
-                synced.games,
-                synced.source,
-                localSumInfo.name || "",
-            );
-        }
-
+        const synced = await this.syncRecentServerHistory(puuid, serverLimit);
+        if (synced.failed || !synced.source) return null;
+        await this.cacheNormalizedGames(puuid, synced.games, synced.source, "");
         return {
-            matches: pageMatches,
-            source:
-                synced.source && cachedGames.length > 0
-                    ? "mixed"
-                    : synced.source || (cachedGames.length > 0 ? "postgres" : null),
-            sourceEndpoints: synced.sourceEndpoints,
-            localCacheUsed: cachedGames.length > 0,
-            availableCount: Math.min(
-                HISTORY_PLAYER_MAX_GAMES,
-                Math.max(cachedMatches.length, synced.totalCount ?? 0),
-            ),
-            totalCount: synced.totalCount,
+            matches: this.getSimpleMatchList(this.mergeHistoryGames([], synced.games, limit, synced.source), puuid),
+            source: synced.source, sourceEndpoints: synced.sourceEndpoints, localCacheUsed: false,
+            availableCount: synced.totalCount ?? synced.games.length, totalCount: synced.totalCount,
         };
     };
 
+    public async refreshFirstPage(puuid: string, knownIds: number[], name: string) {
+        if (!lcuStatus.connected) return false;
+        const recent = await this.syncRecentServerHistory(puuid, HISTORY_SERVER_PAGE_SIZE);
+        if (!recent.source || !recent.games.some(game => !knownIds.includes(game.gameId))) return false;
+        return this.cacheNormalizedGames(puuid, recent.games, recent.source, name);
+    }
     /**
      * 在主页后台补齐当前用户的主动同步窗口。
      *
@@ -707,8 +612,6 @@ export default class BaseMatch {
             this.getLocalSummonerName(),
         );
 
-        // 清理 TTL 缓存里 serverLimit 等于 20 的条目，避免与本次增量重复
-        this.recentServerHistory.delete(`${puuid}|${pageSize}`);
 
         logger.info({
             tag: "home.history",
@@ -758,6 +661,7 @@ export default class BaseMatch {
 
         return {
             gameId: match.gameId,
+            detailAvailable: match.detailAvailable,
             champId: participant.championId,
             champImgUrl,
             isWin: participant.win,
@@ -784,36 +688,16 @@ export default class BaseMatch {
             );
 
     public querySpecialMatchWithSource = async (
-        puuid: string,
-        queueId: number,
+        puuid: string, filter: number | MatchModeKey, offset: number, limit: number,
     ): Promise<ProcessedMatchHistory> => {
-        const result = await this.dealMatchHistoryWithSource(
-            puuid,
-            0,
-            HISTORY_CACHE_PAGE_SIZE,
-        );
-        if (result === null) {
-            return {
-                matches: [],
-                source: null,
-                sourceEndpoints: [],
-                localCacheUsed: false,
-                availableCount: 0,
-                totalCount: null,
-            };
-        }
-        const specialList = result.matches.filter(
-            (matchList) => matchList.queueId === queueId,
-        );
-
-        return {
-            matches: specialList,
-            source: result.source,
-            sourceEndpoints: result.sourceEndpoints,
-            localCacheUsed: result.localCacheUsed,
-            availableCount: specialList.length,
-            totalCount: result.totalCount,
-        };
+        const modeKey = typeof filter === "string" ? filter : undefined;
+        const queueId = typeof filter === "number" ? filter : undefined;
+        const [games, summary] = await Promise.all([
+            getCachedHistory({ puuid, modeKey, queueId, offset, limit }),
+            getCachedPlayerSummary(puuid, modeKey, queueId),
+        ]);
+        return { matches: this.getSimpleMatchList(games, puuid), localCacheUsed: true, source: "postgres",
+            sourceEndpoints: [], availableCount: summary.matches, totalCount: summary.matches };
     };
 
     /**

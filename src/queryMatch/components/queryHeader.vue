@@ -1,16 +1,20 @@
 <script setup lang="ts">
+import { isCurrentSummoner } from "@/utils/localSumInfo";
 import {NButton, NAutoComplete, NSelect, NPagination, NTag,
   useMessage, NIcon, NSpace, MessageReactive, NDrawer} from "naive-ui"
-import {computed, h, ref, watch} from "vue";
+import {computed, defineAsyncComponent, h, ref, watch} from "vue";
 import type {SelectOption} from "naive-ui";
-import {CircleMinus, CircleX, Refresh, Settings} from "@vicons/tabler";
+import {ArrowLeft, CircleMinus, CircleX, Refresh, Settings} from "@vicons/tabler";
 import {querySummonerInfo} from "@/lcu/aboutSummoner";
 import useMatchStore from "@/queryMatch/store";
 import {searchCachedSummoners} from "@/recentMatch/utils/databaseCache";
 import type {CachedSummonerSearchRow} from "@/recentMatch/utils/databaseCache";
 import {getCurrentWindow} from "@tauri-apps/api/window";
 import BrandLockup from "@/components/BrandLockup.vue";
-import Setting from "@/main/common/setting.vue";
+import { lcuStatus } from "@/utils/lcuStatus";
+import { assetUrl } from "@/utils/assetUrl";
+import { MATCH_MODES, type MatchModeKey } from "@/recentMatch/utils/matchMode";
+const Setting = defineAsyncComponent(() => import("@/main/common/setting.vue"));
 
 // 与 lodash.debounce 同语义：N 毫秒内的多次调用合并为最后一次。
 // 项目里没有其他文件用 lodash sub-import，引入一个工具包会带来类型依赖；
@@ -31,39 +35,18 @@ const debounce = <Args extends unknown[]>(
 
 const matchStore = useMatchStore()
 const inputVal = ref('')
-const selectVal = ref(0)
+const selectVal = ref<number | MatchModeKey>(0)
 const pageVal = ref(1)
 const isShowSetting = ref(false)
 const message = useMessage()
-
-const historyCacheStatusLabel = computed(() => {
-  const status = matchStore.historyCacheSync
-  if (status.kind === "complete") return status.message
-  if (status.kind === "syncing") {
-    if (status.totalPages) {
-      return `历史缓存 ${status.currentPage}/${status.totalPages} 页`
-    }
-    const maxPages = status.maxPages || 0
-    return maxPages > 0
-      ? `历史缓存 ${status.currentPage}/${maxPages} 页`
-      : `历史缓存第 ${status.currentPage} 页`
+const connectionBadge = computed(() => {
+  if (lcuStatus.connected) {
+    return {type: 'success', label: '客户端已连接', title: [lcuStatus.region, lcuStatus.port].filter(Boolean).join(' · ')} as const
   }
-  if (status.kind === "limited") return status.message
-  if (status.kind === "error") return status.message
-  return ""
-})
-
-const historyCacheStatusType = computed(() => {
-  switch (matchStore.historyCacheSync.kind) {
-    case "complete":
-      return "success" as const
-    case "error":
-      return "error" as const
-    case "limited":
-      return "warning" as const
-    default:
-      return "info" as const
+  if (lcuStatus.phase === 'connecting') {
+    return {type: 'warning', label: '重连客户端…', title: '正在重新连接游戏客户端'} as const
   }
+  return {type: 'default', label: '离线模式', title: '未检测到游戏客户端，当前使用本地 PostgreSQL 缓存。打开游戏后会自动重连。'} as const
 })
 
 // 本地缓存已经覆盖最近 500 场的情况下才允许强制同步。
@@ -93,33 +76,8 @@ watch(() => matchStore.matchLoading, (loading) => {
   if (loading) clearVal()
 })
 
-const options = [
-  {
-    label: "全部模式",
-    value: 0,
-  },
-  {
-    label: "单双排位",
-    value: 420,
-  },
-  {
-    label: '灵活排位',
-    value: 440
-  },
-  {
-    label: '匹配模式',
-    value: 430
-  },
-  {
-    label: '极地乱斗',
-    value: 450
-  },
-  {
-    label: '斗魂竞技',
-    value: 1700
-  },
-]
-const changeMatchMode = async (queueId: number) => {
+const options = [{ label: "全部模式", value: 0 }, ...MATCH_MODES.map(m => ({label: m.label, value: m.key})), {label:"斗魂竞技",value:1700}, {label:"其他模式",value:"other"}];
+const changeMatchMode = async (queueId: number | MatchModeKey) => {
   const sumInfo = matchStore.sumInfo
   if (sumInfo !== null) {
     const curMod = options.find(i => i.value === selectVal.value)?.label
@@ -181,7 +139,9 @@ const searchSum = async () => {
     message.warning('请输入 Riot ID 或召唤师名')
     return
   }
-  await searchOfficial(query)
+  if (lcuStatus.connected) await searchOfficial(query)
+  else if (candidates.value[0]) onCandidateSelect(candidates.value[0].puuid)
+  else message.info("当前离线，仅检索本地缓存玩家")
 }
 const clearVal = () => {
   // 使已排队或进行中的搜索结果失效，防止清空后旧结果重新出现。
@@ -234,7 +194,7 @@ const renderOptions = computed<CachedSummonerSearchOption[]>(() => {
       puuid: c.puuid,
       summonerId: c.summonerId,
       summonerLevel: c.summonerLevel,
-      subLabel,
+      profileIconId: c.profileIconId, subLabel: [c.profileSource === "summoner" ? "资料库" : "历史玩家", subLabel].filter(Boolean).join(" · "),
     }
   })
 
@@ -266,12 +226,12 @@ const renderOptions = computed<CachedSummonerSearchOption[]>(() => {
       puuid: "",
       summonerId: 0,
       summonerLevel: null,
-      subLabel: isCompleteRiotId(query)
+      subLabel: !lcuStatus.connected ? "当前离线，仅检索本地缓存玩家" : isCompleteRiotId(query)
       ? "本地缓存暂无匹配，可使用官方接口继续搜索"
       : "本地缓存暂无匹配，请输入完整 Riot ID（name#tag）后再搜索",
   }
 
-  if (!isCompleteRiotId(query)) {
+  if (!lcuStatus.connected || !isCompleteRiotId(query)) {
     return [emptyOption]
   }
 
@@ -358,8 +318,9 @@ const renderCandidateLabel = (option: SelectOption) => {
   }
   return h("div", {class: "candidate-row"}, [
     h("div", {class: "candidate-main"}, [
+      h("img", { width: 24, height: 24, src: assetUrl("usericon", `${candidate.profileIconId || 0}.png`) }),
       h("span", {class: "candidate-name"}, candidate.label),
-      h("span", {class: "candidate-meta"}, `Lv ${candidate.summonerLevel ?? "?"}`),
+      h("span", {class: "candidate-meta"}, candidate.summonerLevel ? `Lv ${candidate.summonerLevel}` : "离线档案"),
     ]),
     candidate.subLabel
       ? h("div", {class: "candidate-sub"}, candidate.subLabel)
@@ -387,7 +348,7 @@ const onCandidateSelect = (puuid: string | number) => {
   const loading = message.loading("查询召唤师中...", { duration: 0 })
   candidateSelectionInFlight = true
   matchStore
-    .init(row.summonerId)
+    .init({puuid: row.puuid, summonerId: row.summonerId})
     .then(() => clearVal())
     .catch((err: unknown) => {
       message.error(`查询失败：${String(err).slice(0, 120)}`)
@@ -414,7 +375,7 @@ const pageChange = (page: number) => {
   if (selectVal.value === 0) {
     matchStore.getMatchList(page)
   } else {
-    matchStore.fromSpecialToMatchList(page)
+    matchStore.getSpecialMatchList(selectVal.value, undefined, page)
   }
 }
 </script>
@@ -423,36 +384,24 @@ const pageChange = (page: number) => {
   <header class="query-header-bar">
     <div class="header-identity">
       <BrandLockup compact />
-      <n-tag
-        v-if="matchStore.summonerId===matchStore.localSumId"
-        :bordered="false"
-        type="info">
-        本地数据
+      <n-tag round size="small" role="status" :type="connectionBadge.type" :title="connectionBadge.title">
+        <span class="lcu-status-dot" :data-phase="lcuStatus.phase" aria-hidden="true"></span>
+        {{ connectionBadge.label }}
       </n-tag>
-      <n-button
-        v-else
+      <n-button v-if="matchStore.sumInfo && !isCurrentSummoner(matchStore.sumInfo.info.puuid)"
         @click="backSelf"
         size="small"
         secondary type="info">
+        <template #icon><n-icon :component="ArrowLeft" /></template>
         返回本人
       </n-button>
-      <n-tag
-        v-if="historyCacheStatusLabel"
-        :bordered="false"
-        :type="historyCacheStatusType"
-        size="small"
-        class="history-cache-status"
-        :title="matchStore.historyCacheSync.detail"
-      >
-        {{ historyCacheStatusLabel }}
-      </n-tag>
       <n-button
-        v-if="canForceRefreshHistory"
+        v-if="canForceRefreshHistory" :disabled="!lcuStatus.connected"
         size="small"
         quaternary
         type="info"
         class="force-refresh-history"
-        :title="forceRefreshHistoryTitle"
+         :title="lcuStatus.connected ? forceRefreshHistoryTitle : '客户端上线后可同步最新战绩'"
         @click="matchStore.forceRefreshHistoryCache()"
       >
         <template #icon>
@@ -465,7 +414,7 @@ const pageChange = (page: number) => {
       <n-auto-complete
         v-model:value="inputVal"
         :options="renderOptions"
-        placeholder="输入 Riot ID 或召唤师名"
+        :placeholder="lcuStatus.connected ? '输入 Riot ID 或召唤师名' : '离线 · 搜索本地玩家'"
         size="small"
         class="search-input"
         spellcheck="false"
@@ -476,7 +425,7 @@ const pageChange = (page: number) => {
         @focus="preloadCandidates"
         @update:value="onInputChange"
         @select="onCandidateSelect"
-        @keyup.enter="searchSum"
+        @keyup.enter="searchSum" @keydown.esc="inputVal = ''; onInputChange('')"
       />
       <n-button size="small" :bordered="false" @click="searchSum"
                 type="success" class="search-button">
@@ -523,6 +472,22 @@ const pageChange = (page: number) => {
 </template>
 
 <style scoped>
+.lcu-status-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 3px;
+  vertical-align: 1px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+.lcu-status-dot[data-phase="connected"] { background: var(--color-win); }
+.lcu-status-dot[data-phase="connecting"] { background: var(--color-accent); }
+@media (prefers-reduced-motion: no-preference) {
+  .lcu-status-dot[data-phase="connecting"] { animation: reconnect-pulse 1.2s ease-in-out infinite; }
+  @keyframes reconnect-pulse { 50% { opacity: .4; } }
+}
+
 .query-header-bar {
   display: flex;
   align-items: center;
@@ -639,5 +604,6 @@ const pageChange = (page: number) => {
     display: none;
   }
 }
+.search-input { flex: 0 1 240px; width: 220px; }
 </style>
 

@@ -1,3 +1,4 @@
+import { Lru } from "@/utils/lru";
 /**
  * 首页战绩查询页面的开黑分析 composable。
  *
@@ -12,7 +13,7 @@
 import type { PartyGroupAnalysis, RecentSumInfo } from "@/recentMatch/utils/queryTypes";
 import type { NormalizedHistoryGame } from "@/recentMatch/utils/recentAnalytics";
 import { modeForQueue } from "@/recentMatch/utils/matchMode";
-import { getCachedHistory, getCachedPlayerSummary } from "@/recentMatch/utils/databaseCache";
+import { getCachedTeamHistory } from "@/recentMatch/utils/databaseCache";
 import {
   buildPartyGroupsStructure,
   applyPartyGroupOverlay,
@@ -44,7 +45,7 @@ const toRecentSumInfo = (summoner: SummonerDetailInfo): RecentSumInfo | null => 
 
 interface MatchPlayerHistorySnapshot {
   puuid: string;
-  games: Map<number, Awaited<ReturnType<typeof getCachedHistory>>[number]>;
+  games: Map<number, Awaited<ReturnType<typeof getCachedTeamHistory>>[number]>;
   complete: boolean;
   recentHistoryVerified: boolean;
   source: string;
@@ -52,7 +53,7 @@ interface MatchPlayerHistorySnapshot {
 }
 
 const buildSnapshot = (
-  games: Awaited<ReturnType<typeof getCachedHistory>>,
+  games: Awaited<ReturnType<typeof getCachedTeamHistory>>,
 ): MatchPlayerHistorySnapshot => ({
   puuid: "",
   games: new Map(games.map((game) => [game.gameId, game])),
@@ -66,7 +67,7 @@ const buildSnapshot = (
  * 模块级缓存：同 gameId 复用上次结果，切换最近 N 场列表时无需重复读 PG。
  * 实际对局信息变了（按 gameId 切对局）就重新计算。
  */
-const matchPartyCache = new Map<number, PartyGroupAnalysis[]>();
+const matchPartyCache = new Lru<number, PartyGroupAnalysis[]>(50);
 
 /**
  * 快照身份缓存：把"每名玩家引用了哪些 gameId"作为身份 key，缓存
@@ -82,8 +83,8 @@ interface AnalysisSnapshot {
   identity: string;
   pairCounts: Map<string, number>;
 }
-const analysisSnapshotCache = new Map<string, AnalysisSnapshot>();
-const analysisResultCache = new Map<string, PartyGroupAnalysis[]>();
+const analysisSnapshotCache = new Lru<string, AnalysisSnapshot>(50);
+const analysisResultCache = new Lru<string, PartyGroupAnalysis[]>(50);
 
 /**
  * 计算玩家阵容的快照身份：sorted（puuid, gameId）扁平化后 hash。
@@ -148,107 +149,23 @@ export const loadMatchPartyAnalysis = async (
   if (cached) return cached;
 
   const modeKey = modeForQueue(queueId);
-  const summoners = [...teamOne, ...teamTwo]
-    .map(toRecentSumInfo)
-    .filter((player): player is RecentSumInfo => player !== null);
-  if (summoners.length < MIN_PLAYERS_FOR_PARTY) {
-    matchPartyCache.set(gameId, []);
-    return [];
-  }
-
-  const startedAt = Date.now();
-  const snapshots = new Map<string, MatchPlayerHistorySnapshot>();
-  // 并行拉取每名玩家的本地缓存，避免串行等待；缓存未命中（matches=0）
-  // 的玩家直接不参与 party 枚举，不报错。
-  await Promise.all(
-    summoners.map(async (player) => {
-      try {
-        const summary = await getCachedPlayerSummary(player.puuid, modeKey);
-        if (summary.matches === 0) return;
-        const games = await getCachedHistory({
-          puuid: player.puuid,
-          modeKey,
-          limit: CACHED_HISTORY_LIMIT,
-        });
-        if (games.length === 0) return;
-        const snapshot = buildSnapshot(games);
-        snapshots.set(player.puuid, snapshot);
-      } catch (error) {
-        logger.warn({
-          tag: "query.match.party",
-          message: "读取玩家本地缓存失败",
-          context: { puuid: player.puuid, error: String(error).slice(0, 200) },
-        });
-      }
-    }),
-  );
-
-  if (snapshots.size < MIN_PLAYERS_FOR_PARTY) {
-    matchPartyCache.set(gameId, []);
-    logger.info({
-      tag: "query.match.party",
-      message: "本地缓存不足，跳过开黑分析",
-      context: { game_id: gameId, players_with_cache: snapshots.size },
-    });
-    return [];
-  }
-
-  try {
-    // 快照身份缓存：同一组玩家同一份历史 → 复用 pairCounts 与结果
-    const snapshotIdentity = computeSnapshotIdentity(snapshots);
-    let pairCounts = analysisSnapshotCache.get(snapshotIdentity)?.pairCounts;
-    if (!pairCounts) {
-      // 新对局进入缓存时，整份 pairCounts 第一次算（或重算），
-      // 后续同阵容的多次分析直接复用。
-      pairCounts = computePairCounts(
-        summoners,
-        buildAllGamesForPairCounts(snapshots),
-      );
-      analysisSnapshotCache.set(snapshotIdentity, {
-        identity: snapshotIdentity,
-        pairCounts,
-      });
-    }
-
-    const structures = buildPartyGroupsStructure(summoners, snapshots, {
-      precomputedPairCounts: pairCounts,
-    });
-    const now = Date.now();
-    const groups = structures
-      .map((structure) => applyPartyGroupOverlay(structure, new Map(), now))
-      .sort((a, b) => b.stabilityScore - a.stabilityScore);
-
-    // 最终结果按 (gameId, snapshotIdentity) 缓存。
-    // 同 gameId 但不同阵容 → 重算（matchPartyCache 已覆盖）。
-    // 不同 gameId 但同阵容 → 直接复用 analysisResultCache。
-    let primary = analysisResultCache.get(snapshotIdentity);
-    if (!primary) {
-      primary = selectPrimaryPartyGroups(groups, PRIMARY_GROUP_LIMIT);
-      analysisResultCache.set(snapshotIdentity, primary);
-    }
-    matchPartyCache.set(gameId, primary);
-
-    logger.info({
-      tag: "query.match.party",
-      message: "首页开黑分析完成",
-      context: {
-        game_id: gameId,
-        snapshot_identity: snapshotIdentity.slice(0, 32),
-        players_with_cache: snapshots.size,
-        total_groups: groups.length,
-        primary_groups: primary.length,
-        pair_counts_cached: pairCounts !== analysisSnapshotCache.get(snapshotIdentity)?.pairCounts,
-        duration_ms: Date.now() - startedAt,
-      },
-    });
+  const teams = [teamOne, teamTwo].map(team => team.map(toRecentSumInfo).filter((p): p is RecentSumInfo => p !== null));
+  const groups = await Promise.all(teams.map(async players => {
+    if (players.length < MIN_PLAYERS_FOR_PARTY) return [];
+    const games = await getCachedTeamHistory({ puuids: players.map(p => p.puuid), modeKey, limit: CACHED_HISTORY_LIMIT });
+    const snapshots = new Map(players.map(p => [p.puuid, buildSnapshot(games.filter(g => g.participants.some(member => member.puuid === p.puuid)))]));
+    const identity = computeSnapshotIdentity(snapshots);
+    const cached = analysisResultCache.get(identity);
+    if (cached) return cached;
+    const pairCounts = analysisSnapshotCache.get(identity)?.pairCounts ?? computePairCounts(players, buildAllGamesForPairCounts(snapshots));
+    analysisSnapshotCache.set(identity, { identity, pairCounts });
+    const structures = buildPartyGroupsStructure(players, snapshots, { precomputedPairCounts: pairCounts });
+    const groups = structures.map(s => applyPartyGroupOverlay(s, new Map(), Date.now()));
+    const primary = selectPrimaryPartyGroups(groups, PRIMARY_GROUP_LIMIT);
+    analysisResultCache.set(identity, primary);
     return primary;
-  } catch (error) {
-    logger.warn({
-      tag: "query.match.party",
-      message: "首页开黑分析失败",
-      context: { game_id: gameId, error: String(error).slice(0, 200) },
-    });
-    matchPartyCache.set(gameId, []);
-    return [];
-  }
+  }));
+  const primary = groups.flat();
+  matchPartyCache.set(gameId, primary);
+  return primary;
 };

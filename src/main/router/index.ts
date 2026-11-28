@@ -1,4 +1,5 @@
 import { createRouter, createWebHashHistory } from 'vue-router';
+import Home from '@/main/views/home/index.vue';
 
 const router = createRouter({
   history: createWebHashHistory(''),
@@ -10,7 +11,7 @@ const router = createRouter({
     {
       path: '/home',
       name: 'home',
-      component: () => import('@/main/views/home/index.vue'),
+      component: Home,
     },
   ],
 });

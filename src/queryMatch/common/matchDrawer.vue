@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { assetPlaceholder } from "@/utils/assetUrl";
 import {
     NDrawerContent,
     NAvatar,
@@ -33,7 +34,7 @@ const getImgUrl = (rune: number) => {
                 :bordered="false"
                 :size="50"
                 :src="personalDetails.champImgUrl"
-                fallback-src="https://wegame.gtimg.com/g.26-r.c2d3c/helper/lol/assis/images/resources/usericon/4027.png"
+                :fallback-src="assetPlaceholder"
                 style="display: block"
             />
             <div class="flex-grow flex flex-col" style="gap: 6px 0">

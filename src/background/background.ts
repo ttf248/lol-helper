@@ -1,7 +1,9 @@
+import { Window as AppWindow } from "@tauri-apps/api/window";
+import { initLcuStatus, type LcuSnapshot } from "@/utils/lcuStatus";
 import "./utils/tray.ts";
 import { GameFlow } from "./gameFlow.ts";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { emitTo, listen } from "@tauri-apps/api/event";
 import { MainWindow } from "./utils/creatWindow.ts";
 import { TaskTracker } from "./utils/TaskTracker.ts";
 import { configInit, getClientPath } from "@/background/utils/config.ts";
@@ -14,7 +16,6 @@ class Background {
 
 	constructor() {
 		new MainWindow();
-		configInit();
 		this.gameFlow = new GameFlow();
 		this.taskTracker = new TaskTracker();
 		void this.initializeListeners();
@@ -22,7 +23,18 @@ class Background {
 
 	private async initializeListeners() {
 		// 先注册监听，再启动 Rust 侧客户端探测，避免客户端已经运行时丢失首个事件。
-		await listen<string>("client_status", (event) => {
+		await listen("open_main_window", async () => { if (!await AppWindow.getByLabel("mainWindow")) new MainWindow(); });
+        await initLcuStatus();
+        await listen<LcuSnapshot>("lcu_connection_changed", async ({ payload }) => {
+            if (payload.phase === "connected") {
+                await invoke("init_keyboard");
+                await getClientPath();
+                await this.gameFlow.recoverGameInWindow();
+            } else if (payload.phase === "disconnected" && !await invoke<boolean>("is_game_start")) {
+                await emitTo("recentMatchWindow", "hide_live_panel");
+            }
+        });
+        await listen<string>("client_status", (event) => {
 			logger.debug({
 				tag: "background.client_status",
 				message: "收到 client_status 事件",
@@ -45,57 +57,18 @@ class Background {
 		}
 	}
 
-	private initLocalTestLab() {
-		const TIME_LIMIT = 30000;
-		const BACKOFF_INTERVAL = 3000;
-
-		invoke("init_keyboard");
-		// ClientStarted 事件触发后立即尝试一次探测，而不是等 setInterval
-		// 跑满 3 秒。LCU 大多数情况下立刻可读，省下的 3 秒用于把 WS
-		// 订阅和 recentMatchWindow 打开都提前。失败时按 3 秒退避重试，
-		// 直到 30 秒上限。
-		let elapsedTime = 0;
-		const probe = async () => {
-			const isGetPath = await getClientPath();
-			if (isGetPath) {
-				setTimeout(() => {
-					this.gameFlow.sendStartEvent();
-					void (async () => {
-						try {
-							await invoke("start_listener");
-						} finally {
-							// WebSocket 不会补发当前阶段，启动监听后主动恢复一次。
-							void this.gameFlow.recoverGameInWindow();
-						}
-					})();
-				}, 500);
-				return;
-			}
-			elapsedTime += BACKOFF_INTERVAL;
-			if (elapsedTime >= TIME_LIMIT) {
-				logger.warn({
-					tag: "background.client_probe_timeout",
-					message: "超时，客户端未启动",
-					context: { elapsed_ms: elapsedTime, time_limit_ms: TIME_LIMIT },
-				});
-				return;
-			}
-			setTimeout(probe, BACKOFF_INTERVAL);
-		};
-		void probe();
-	}
-
 	private handleClientStatus(status: string) {
 		switch (status) {
-			case "ClientStarted":
-				this.initLocalTestLab();
-				break;
 			case "GameStart":
 				this.gameFlow.showHideMainWin(false, "GameStart");
 				void this.gameFlow.initGameInWindow();
 				break;
-			case "PreEndOfGame":
-				void this.gameFlow.closeWin("recentMatchWindow");
+			case "EndOfGame":
+                void this.gameFlow.writeGameInfo();
+                break;
+            case "PreEndOfGame":
+                void this.gameFlow.writeGameInfo();
+				void emitTo("recentMatchWindow", "hide_live_panel");
 				this.gameFlow.showHideMainWin(true, "EndOfGame");
 				this.taskTracker.completeTask();
 				break;
@@ -125,6 +98,7 @@ const bootstrap = async () => {
     // 日志桥是可选能力，不能因为事件监听失败而阻止主业务启动。
   }
   installGlobalErrorHandlers();
+  await configInit();
   new Background();
   logger.info({
     tag: "background.bootstrap",

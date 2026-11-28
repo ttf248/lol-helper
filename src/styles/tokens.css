@@ -1,0 +1,30 @@
+:root {
+    --app-bg: #f3f5f8;
+    --surface-card: #ffffff;
+    --surface-subtle: #f8fafc;
+    --border-subtle: rgba(15, 23, 42, 0.08);
+    --text-primary: #111827;
+    --text-secondary: #4b5563;
+    --text-muted: #6b7280;
+    --color-win: #16a34a;
+    --color-loss: #dc2626;
+    --color-ally: #2563eb;
+    --color-enemy: #e11d48;
+    --color-accent: #d97706;
+}
+.dark {
+    --app-bg: #101216;
+    --surface-card: #181b21;
+    --surface-subtle: #20242c;
+    --border-subtle: rgba(255, 255, 255, 0.09);
+    --text-primary: #f3f4f6;
+    --text-secondary: #9ca3af;
+    --text-muted: #6b7280;
+    --color-win: #4ade80;
+    --color-loss: #f87171;
+    --color-ally: #60a5fa;
+    --color-enemy: #fb7185;
+    --color-accent: #fbbf24;
+}
+body { background: var(--app-bg); color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.player-name, .summoner-name, [data-copyable] { user-select: text; }

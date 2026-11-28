@@ -1,3 +1,6 @@
+import { lcuStatus } from "@/utils/lcuStatus";
+import type { MatchModeKey } from "@/recentMatch/utils/matchMode";
+export interface SummonerInitTarget { summonerId?: number; puuid?: string; fallbackName?: string; locSumId?: number; }
 import { defineStore } from "pinia";
 import { ParticipantsInfo } from "@/queryMatch/utils/MatchDetail";
 import { summonerInfo } from "@/lcu/types/SummonerTypes";
@@ -7,17 +10,15 @@ import MatchDetails from "@/queryMatch/utils/matchDetails";
 import { RecentDataAnalysisTypes } from "@/queryMatch/utils/analysisTypes";
 import { findTopChamp } from "@/queryMatch/utils/analysisSummary";
 import { MatchHistoryEndpoint, MatchHistorySource } from "@/lcu/aboutMatch";
-import { invoke } from "@tauri-apps/api/core";
-import { TencentRsoPlatformId } from "@/resources/areaList";
+import { isCurrentSummoner } from "@/utils/localSumInfo";
 import { logger } from "@/utils/logger";
 import {
 	HISTORY_COLD_START_PAGES,
 	HISTORY_HOMEPAGE_PAGE_SIZE,
-	HISTORY_CACHE_SYNC_LIMIT,
 	HISTORY_PLAYER_MAX_GAMES,
 	HISTORY_SERVER_PAGE_SIZE,
 } from "@/recentMatch/utils/historyConfig";
-import { getCachedHistory, getCachedHistoryPage } from "@/recentMatch/utils/databaseCache";
+import { getCachedPlayerSummary, getCachedHistoryPage } from "@/recentMatch/utils/databaseCache";
 import type { HistoryCacheSyncStatus } from "@/recentMatch/utils/queryTypes";
 
 const baseMatch = new BaseMatch();
@@ -35,42 +36,6 @@ const createIdleHistoryCacheSync = (): HistoryCacheSyncStatus => ({
 	detail: "",
 });
 
-const persistLocalSummoner = (info: summonerInfo) => {
-	let previous: Record<string, string | number> = {};
-	try {
-		previous = JSON.parse(
-			localStorage.getItem("sumInfo") || "{}",
-		) as Record<string, string | number>;
-	} catch {
-		previous = {};
-	}
-
-	const write = (region: string) => {
-		const newPlatformId = region || String(previous.newPlatformId || "");
-		const platformId =
-			TencentRsoPlatformId[newPlatformId] ||
-			String(previous.platformId || newPlatformId);
-		localStorage.setItem(
-			"sumInfo",
-			JSON.stringify({
-				name: info.name,
-				summonerId: info.currentId,
-				puuid: info.puuid,
-				platformId,
-				newPlatformId,
-			}),
-		);
-	};
-
-	// 基础身份先落盘，让游戏内窗口不必等待大区接口。
-	write("");
-	void invoke<string>("get_lol_region")
-		.then((region) => {
-			if (region) write(region);
-		})
-		.catch(() => undefined);
-};
-
 const useMatchStore = defineStore("useMatchStore", {
 	state: () => {
 		return {
@@ -78,7 +43,9 @@ const useMatchStore = defineStore("useMatchStore", {
 			localSumId: -1,
 			matchList: [] as SimpleMatchDetailsTypes[] | null,
 			recentMatchList20: [] as SimpleMatchDetailsTypes[],
-			specialMatchList: [] as SimpleMatchDetailsTypes[],
+			filter: 0 as number | MatchModeKey,
+            page: 1,
+            pageRequestId: 0,
 			matchAvailableCount: 0,
 			matchTotalCount: null as number | null,
 			matchPageCount: 1,
@@ -114,7 +81,12 @@ const useMatchStore = defineStore("useMatchStore", {
 		setActiveTab(tab: "matches" | "analytics") {
 			this.activeTab = tab;
 		},
-		async init(summonerId?: number, locSumId?: number) {
+		async init(target?: number | SummonerInitTarget, locSumId?: number) {
+            const {summonerId, puuid, fallbackName} = typeof target === "object" ? target : { summonerId: target, puuid: undefined, fallbackName: undefined };
+            locSumId ??= typeof target === "object" ? target.locSumId : undefined;
+            this.filter = 0;
+            this.page = 1;
+            ++this.pageRequestId;
 			const queryRequestId = ++this.queryRequestId;
 			// 新的召唤师查询会让旧的详情请求失效，避免旧响应覆盖新页面。
 			++this.detailRequestId;
@@ -128,7 +100,7 @@ const useMatchStore = defineStore("useMatchStore", {
 			this.historyCacheFull = false;
 			this.participantsInfo = null;
 			try {
-				const sumResult = await baseMatch.gerSummonerInfo(summonerId);
+				const sumResult = await baseMatch.gerSummonerInfo(summonerId, fallbackName, puuid);
 				if (queryRequestId !== this.queryRequestId) {
 					return;
 				}
@@ -138,7 +110,7 @@ const useMatchStore = defineStore("useMatchStore", {
 						"无法读取该召唤师信息，请确认 Riot ID 正确且客户端仍处于登录状态。";
 					return;
 				}
-				if (summonerId === undefined && locSumId === undefined) {
+				if (target === undefined && locSumId === undefined) {
 					this.localSumId = sumResult.summonerInfo.currentId;
 				} else if (locSumId !== undefined) {
 					this.localSumId = locSumId;
@@ -148,9 +120,6 @@ const useMatchStore = defineStore("useMatchStore", {
 				};
 				this.summonerId = sumResult.summonerInfo.currentId;
 				const targetSummonerName = sumResult.summonerInfo.name;
-				if (summonerId === undefined && locSumId === undefined) {
-					persistLocalSummoner(sumResult.summonerInfo);
-				}
 				this.matchList = [];
 				this.recentMatchList20 = [];
 				this.analysisData = null;
@@ -163,8 +132,10 @@ const useMatchStore = defineStore("useMatchStore", {
 				);
 				// 任何召唤师的 500 场同步都触发，让历史分析面板在切换
 				// 到他人时也能基于完整的本地缓存工作。
-				if (queryRequestId === this.queryRequestId) {
-					void this.syncCurrentUserHistory(
+				if (queryRequestId === this.queryRequestId && lcuStatus.connected) {
+                    const id = this.sumInfo.info.puuid;
+                    if (this.matchLocalCacheUsed) void this.refreshFirstPage(id, queryRequestId);
+                    void this.syncCurrentUserHistory(
 						this.sumInfo.info.puuid,
 						queryRequestId,
 						targetSummonerName,
@@ -196,7 +167,15 @@ const useMatchStore = defineStore("useMatchStore", {
 				}
 			}
 		},
-		async getMatchList(page = 1) {
+		async refreshFirstPage(puuid: string, requestId: number) {
+            const changed = await baseMatch.refreshFirstPage(puuid, this.recentMatchList20.map(g => g.gameId), this.sumInfo?.info.name || "");
+            if (changed && requestId === this.queryRequestId && this.filter === 0 && this.page === 1) {
+                await this.fetchAndProcessMatches(puuid, requestId);
+            }
+        },
+        async getMatchList(page = 1) {
+            const request = ++this.pageRequestId;
+            this.page = page;
 			if (this.sumInfo === null) {
 				return false;
 			}
@@ -223,7 +202,7 @@ const useMatchStore = defineStore("useMatchStore", {
 			// 按需读取，不把主动缓存上限误当成分页上限。
 			let cached = await getCachedHistoryPage(puuid, offset, pageSize);
 			let reachedEnd = false;
-			if (cached.length < pageSize) {
+			if (lcuStatus.connected && cached.length < pageSize) {
 				const targetEnd = Math.min(
 					offset + pageSize,
 					HISTORY_PLAYER_MAX_GAMES,
@@ -250,8 +229,9 @@ const useMatchStore = defineStore("useMatchStore", {
 				}
 				cached = await getCachedHistoryPage(puuid, offset, pageSize);
 			}
+			if (request !== this.pageRequestId) return false;
 			this.matchList = baseMatch.getSimpleMatchList(cached, puuid);
-			if (reachedEnd && this.matchTotalCount === null) {
+			if (reachedEnd && offset < HISTORY_PLAYER_MAX_GAMES && this.matchTotalCount === null) {
 				// 服务器已明确到末尾时，撤销“未知总数”场景下
 				// 为了允许继续翻页而临时多展示的页。
 				this.matchAvailableCount = Math.min(
@@ -271,6 +251,7 @@ const useMatchStore = defineStore("useMatchStore", {
 				);
 			}
 
+			if (request !== this.pageRequestId) return false;
 			if (this.matchList.length === 0) {
 				this.matchError = "本地暂无更早战绩。";
 				return false;
@@ -278,31 +259,11 @@ const useMatchStore = defineStore("useMatchStore", {
 			await this.getMatchDetail(this.matchList[0].gameId);
 			return true;
 		},
-		async refreshMatchAvailableCount(puuid: string, minimumCount = 0) {
-			if (this.matchTotalCount !== null) {
-				// 服务器已经给出总数时，PG 当前只缓存部分页面也不能覆盖
-				// 这个值，否则翻页后会把顶部页数缩回缓存页数。
-				this.matchAvailableCount = Math.min(
-					this.matchTotalCount,
-					HISTORY_PLAYER_MAX_GAMES,
-				);
-				this.matchPageCount = Math.max(
-					1,
-					Math.ceil(
-						this.matchAvailableCount / HISTORY_HOMEPAGE_PAGE_SIZE,
-					),
-				);
-				return;
-			}
-			const all = await getCachedHistory({
-				puuid,
-				limit: Math.max(HISTORY_CACHE_SYNC_LIMIT, minimumCount),
-			});
-			this.matchAvailableCount = Math.max(
-				this.matchAvailableCount,
-				minimumCount,
-				all.length,
-			);
+		async refreshMatchAvailableCount(puuid: string, minimumCount = 0, pageVersion?: number) {
+            pageVersion ??= this.pageRequestId;
+            const summary = await getCachedPlayerSummary(puuid);
+            if (pageVersion !== this.pageRequestId || puuid !== this.sumInfo?.info.puuid) return;
+            this.matchAvailableCount = Math.max(minimumCount, summary.matches, lcuStatus.connected ? this.matchTotalCount ?? 0 : 0);
 			this.matchPageCount = Math.max(
 				1,
 				Math.ceil(
@@ -315,6 +276,7 @@ const useMatchStore = defineStore("useMatchStore", {
 			requestId?: number,
 		) {
 			const queryRequestId = requestId ?? this.queryRequestId;
+            const pageVersion = this.pageRequestId;
 			// 主窗口首屏只拉最近 20 场，避免首屏等待更早历史；后台同步
 			// 会继续补齐当前玩家的主动同步窗口。
 			const matchResult = await baseMatch.dealMatchHistoryWithSource(
@@ -323,7 +285,7 @@ const useMatchStore = defineStore("useMatchStore", {
 				HISTORY_SERVER_PAGE_SIZE,
 				HISTORY_SERVER_PAGE_SIZE,
 			);
-			if (queryRequestId !== this.queryRequestId) {
+			if (queryRequestId !== this.queryRequestId || pageVersion !== this.pageRequestId) {
 				return false;
 			}
 			if (matchResult === null) {
@@ -341,11 +303,7 @@ const useMatchStore = defineStore("useMatchStore", {
 			const matchResults = matchResult.matches;
 			this.recentMatchList20 = matchResults;
 			this.matchTotalCount = matchResult.totalCount;
-			this.matchAvailableCount = Math.min(
-				HISTORY_PLAYER_MAX_GAMES,
-				matchResult.totalCount ??
-				Math.max(matchResult.availableCount, matchResults.length),
-			);
+			this.matchAvailableCount = Math.max(matchResult.totalCount ?? 0, matchResult.availableCount, matchResults.length);
 			this.matchPageCount = Math.max(
 				1,
 				Math.ceil(this.matchAvailableCount / HISTORY_HOMEPAGE_PAGE_SIZE),
@@ -409,7 +367,7 @@ const useMatchStore = defineStore("useMatchStore", {
 			const result = await baseMatch.syncCurrentUserHistory(
 				puuid,
 				(progress) => updateRow(progress),
-				() => requestId === this.queryRequestId,
+				() => requestId === this.queryRequestId && lcuStatus.connected,
 				{ forceRefresh: options?.forceRefresh === true },
 			);
 
@@ -434,12 +392,10 @@ const useMatchStore = defineStore("useMatchStore", {
 			// 主动缓存有明确窗口，但这不应把服务器总量误当成缓存页数。
 			// 只要服务器报告总数，顶部页数就严格按服务器总数计算；
 			// 没有总数时才回退到当前已缓存数量。
+            if (this.filter !== 0) return;
 			if (result.totalCount !== null) {
 				this.matchTotalCount = result.totalCount;
-				this.matchAvailableCount = Math.min(
-					result.totalCount,
-					HISTORY_PLAYER_MAX_GAMES,
-				);
+				this.matchAvailableCount = Math.max(this.matchAvailableCount, result.totalCount);
 				this.matchPageCount = Math.max(
 					1,
 					Math.ceil(
@@ -454,13 +410,8 @@ const useMatchStore = defineStore("useMatchStore", {
 					result.cachedGames,
 					this.matchAvailableCount,
 				);
-				this.matchAvailableCount = Math.min(
-					HISTORY_PLAYER_MAX_GAMES,
-					availableCount,
-				);
-				this.matchPageCount = Math.min(
-					Math.ceil(HISTORY_PLAYER_MAX_GAMES / HISTORY_HOMEPAGE_PAGE_SIZE),
-					Math.max(
+				this.matchAvailableCount = availableCount;
+				this.matchPageCount = Math.max(
 						1,
 						Math.ceil(
 							this.matchAvailableCount / HISTORY_HOMEPAGE_PAGE_SIZE,
@@ -470,7 +421,6 @@ const useMatchStore = defineStore("useMatchStore", {
 								this.matchAvailableCount / HISTORY_HOMEPAGE_PAGE_SIZE,
 							) + 1
 							: 1,
-					),
 				);
 			}
 		},
@@ -480,6 +430,7 @@ const useMatchStore = defineStore("useMatchStore", {
 			);
 		},
 		async forceRefreshHistoryCache() {
+            if (!lcuStatus.connected) return;
 			// 用户主动要求忽略缓存重新拉最近 25 页。逻辑上 bump 一个新的
 			// queryRequestId，让任何进行中的旧同步走 cancelled 收尾，
 			// 然后用新的 requestId 触发强制同步。同步进行中再点按钮
@@ -524,103 +475,39 @@ const useMatchStore = defineStore("useMatchStore", {
 			// 时保留这个语义，便于登录账号变化后重新读取正确的本人信息；
 			// 查看其他玩家时则必须带上原目标，否则自动刷新会悄悄切回本人。
 			const isViewingLocalSummoner =
-				this.summonerId === this.localSumId;
+				isCurrentSummoner(this.sumInfo.info.puuid);
 			this.lastAutoRefreshedAt = now;
 			if (isViewingLocalSummoner) {
 				await this.init();
 			} else {
-				await this.init(this.summonerId, this.localSumId);
+				await this.init({summonerId: this.summonerId, puuid: this.sumInfo.info.puuid, locSumId: this.localSumId});
 			}
 			return "refreshed";
 		},
-		async getMatchFromPage(
-			page: number,
-			puuid: string,
-			requestId?: number,
-		) {
-			const queryRequestId = requestId ?? this.queryRequestId;
-			// 翻页也只刷新最近 20 场窗口；更早页面优先依赖 PG 缓存，
-			// 未覆盖时再按单页向服务器增量拉取。
-			const matchResult = await baseMatch.dealMatchHistoryWithSource(
-				puuid,
-				(page - 1) * HISTORY_HOMEPAGE_PAGE_SIZE,
-				page * HISTORY_HOMEPAGE_PAGE_SIZE,
-				HISTORY_SERVER_PAGE_SIZE,
-			);
-			if (queryRequestId !== this.queryRequestId) {
-				return false;
-			}
-
-			if (matchResult !== null) {
-				this.matchSource = matchResult.source;
-				this.matchSourceEndpoints = matchResult.sourceEndpoints;
-				this.matchLocalCacheUsed = matchResult.localCacheUsed;
-				this.matchAvailableCount = matchResult.availableCount;
-				this.matchPageCount = Math.max(
-					1,
-					Math.ceil(
-						this.matchAvailableCount / HISTORY_HOMEPAGE_PAGE_SIZE,
-					),
-				);
-			}
-			const matchItems = matchResult?.matches ?? [];
-
-			// 获取战绩详细数据
-			if (matchResult === null) {
-				this.matchList = null;
-				this.matchError = "该页战绩接口没有返回数据，请稍后重试。";
-				return false;
-			} else if (matchItems.length === 0) {
-				this.matchList = [];
-				this.matchError = "该页没有可展示的对局数据。";
-				return false;
-			}
-
-			// 处理其它页面的重复数据
-			if (
-				page > 1 &&
-				this.recentMatchList20[0].gameId === matchItems[0].gameId
-			) {
-				this.matchList = [];
-				this.matchError = "该页没有更多可展示的对局数据。";
-				return false;
-			}
-
-			this.matchList = matchItems.slice(0, 9);
-			await this.getMatchDetail(this.matchList[0].gameId);
-		},
-		async getSpecialMatchList(queueId: number, puuid?: string) {
-			if (queueId === 0) {
-				this.specialMatchList = [];
-				this.getMatchList();
-				return;
-			}
-
-			const matchSpecialResult = await baseMatch.querySpecialMatchWithSource(
-				<string>puuid,
-				queueId,
-			);
-			const matchSpecialList = matchSpecialResult.matches;
-			this.matchSource = matchSpecialResult.source;
-			this.matchSourceEndpoints = matchSpecialResult.sourceEndpoints;
-			this.matchLocalCacheUsed = matchSpecialResult.localCacheUsed;
-			if (matchSpecialList.length !== 0) {
-				this.specialMatchList = matchSpecialList;
-				this.matchAvailableCount = matchSpecialList.length;
-				this.matchPageCount = Math.max(
-					1,
-					Math.ceil(
-						this.matchAvailableCount / HISTORY_HOMEPAGE_PAGE_SIZE,
-					),
-				);
-				this.fromSpecialToMatchList();
-			} else {
-				this.matchList = [];
-				this.matchAvailableCount = 0;
-				this.matchPageCount = 1;
-				this.matchError = "该模式暂无可展示的公开战绩。";
-			}
-		},
+        async getSpecialMatchList(filter: number | MatchModeKey, puuid?: string, page = 1) {
+            puuid ??= this.sumInfo?.info.puuid;
+            this.filter = filter;
+            this.page = page;
+            if (!puuid) return;
+            const version = ++this.pageRequestId;
+            if (!filter) {
+                await this.refreshMatchAvailableCount(puuid, 0, version);
+                if (version !== this.pageRequestId) return;
+                await this.getMatchList(page);
+                return;
+            }
+            const result = await baseMatch.querySpecialMatchWithSource(puuid, filter, (page - 1) * HISTORY_HOMEPAGE_PAGE_SIZE, HISTORY_HOMEPAGE_PAGE_SIZE);
+            if (version !== this.pageRequestId) return;
+            this.matchList = result.matches;
+            this.matchSource = result.source;
+            this.matchLocalCacheUsed = true;
+            this.matchSourceEndpoints = [];
+            this.matchAvailableCount = result.availableCount;
+            this.matchPageCount = Math.max(1, Math.ceil(result.availableCount / HISTORY_HOMEPAGE_PAGE_SIZE));
+            this.matchError = result.matches.length ? null : "该模式暂无本地战绩。";
+            if (result.matches.length) await this.getMatchDetail(result.matches[0].gameId);
+            else { ++this.detailRequestId; this.participantsInfo = null; this.detailLoading = false; }
+        },
 		async getMatchDetail(gameId: number) {
 			const detailRequestId = ++this.detailRequestId;
 			this.detailLoading = true;
@@ -664,22 +551,14 @@ const useMatchStore = defineStore("useMatchStore", {
 				}
 			}
 		},
-		async queryMatchDetail(gameId: number, summonerId: number) {
+		async queryMatchDetail(gameId: number, summonerId: number, puuid?: string) {
 			return await matchDetials.queryGameDetail(
 				gameId,
 				summonerId,
-				this.sumInfo?.info.puuid,
+				puuid,
 			);
 		},
-		fromSpecialToMatchList(page = 1) {
-			this.matchList = this.specialMatchList.slice(
-				HISTORY_HOMEPAGE_PAGE_SIZE * (page - 1),
-				HISTORY_HOMEPAGE_PAGE_SIZE * page,
-			);
-			if (this.matchList.length !== 0) {
-				this.getMatchDetail(this.matchList[0].gameId);
-			}
-		},
+
 		},
 });
 

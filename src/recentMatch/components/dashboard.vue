@@ -10,32 +10,40 @@ import {
 	NProgress,
 } from "naive-ui";
 import {
-	ThumbUp,
-	ThumbDown,
 	Bulb,
 	CircleMinus,
 	CircleX,
 	Refresh,
 } from "@vicons/tabler";
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
+import { readConfigSetting, saveConfigSetting } from "@/background/utils/config";
+import { queryGameType } from "@/lcu/utils";
+import type { teamWinRate } from "../utils/panel";
 import { ConfigSettingTypes } from "@/background/types";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import BrandLockup from "@/components/BrandLockup.vue";
 import { RecentMatchLoadingState } from "@/recentMatch/utils/queryTypes";
 
-const { winCount, isFriCount, loadingState, historySourceLabels } = defineProps<{
-	winCount: { friend: number[]; enemy: number[] };
-	isFriCount: boolean;
+const { winCount, queueId, replayGameId, loadingState, historySourceLabels } = defineProps<{
+	winCount: { friend: ReturnType<typeof teamWinRate>; enemy: ReturnType<typeof teamWinRate> };
+	queueId: number; replayGameId: number | null;
 	analysisLoading: boolean;
 	loadingState: RecentMatchLoadingState;
 	historySourceLabels: string[];
 }>();
-const emits = defineEmits<{ openNetwork: [] }>();
+const emits = defineEmits<{ openNetwork: []; refresh: [] }>();
 const config: ConfigSettingTypes = reactive(
-	JSON.parse(<string>localStorage.getItem("configSetting")),
+	readConfigSetting(),
 );
 
 const isModalOpen = ref(false);
+const comparison = computed(() => {
+    const {friend, enemy} = winCount;
+    if (friend.rate === null || enemy.rate === null) return {width: 50, label: "样本不足"};
+    const total = friend.rate + enemy.rate;
+    return { width: total ? friend.rate / total * 100 : 50,
+        label: friend.rate === enemy.rate ? "双方胜率持平" : friend.rate > enemy.rate ? "友方近期胜率较高" : "敌方近期胜率较高" };
+});
 
 const loadingPercent = computed(() => {
 	if (loadingState.stage === "done") return 100;
@@ -93,11 +101,11 @@ const closeModalOutside = (event: MouseEvent) => {
 };
 
 const refresh = () => {
-	window.location.reload();
+	emits("refresh");
 };
 
 const changeConfig = () => {
-	localStorage.setItem("configSetting", JSON.stringify(config));
+	saveConfigSetting({ ...readConfigSetting(), isGameInTips: config.isGameInTips });
 };
 </script>
 
@@ -107,46 +115,12 @@ const changeConfig = () => {
 		<div class="dashboard-primary">
 			<BrandLockup compact />
 			<div class="team-win-summary">
-				<div class="team-win-stat">
-					<text class="text-gray-400 text-xs">友方胜</text>
-					<n-tag
-						:bordered="false"
-						:type="isFriCount ? 'success' : 'error'"
-						class="win-count-tag"
-					>
-						<template #icon>
-							<n-icon
-								:size="14"
-								:component="isFriCount ? ThumbUp : ThumbDown"
-							/>
-						</template>
-						{{ winCount.friend[0] }}/{{ winCount.friend[1] }}
-					</n-tag>
-				</div>
-				<div class="team-win-stat">
-					<text class="text-gray-400 text-xs">敌方胜</text>
-					<n-tag
-						:bordered="false"
-						:type="!isFriCount ? 'success' : 'error'"
-						class="win-count-tag"
-					>
-						<template #icon>
-							<n-icon
-								:size="14"
-								:component="!isFriCount ? ThumbUp : ThumbDown"
-							/>
-						</template>
-						{{ winCount.enemy[0] }}/{{ winCount.enemy[1] }}
-					</n-tag>
-				</div>
-				<n-tag
-					class="dashboard-shortcut"
-					:bordered="false"
-					type="default"
-					:disabled="true"
-				>
-					显示•隐藏&nbsp;&nbsp;&nbsp;&nbsp;Shift + Tab
-				</n-tag>
+                <n-tag size="small">{{ replayGameId ? `离线复盘视角 · 对局 #${replayGameId}` : queryGameType(queueId) }}</n-tag>
+                <div class="comparison" :title="comparison.label" :aria-label="comparison.label">
+                    <div><span class="ally">友方 {{ winCount.friend.rate?.toFixed(1) ?? "—" }}% ({{winCount.friend.wins}}/{{winCount.friend.games}})</span>
+                    <span class="enemy">敌方 {{ winCount.enemy.rate?.toFixed(1) ?? "—" }}% ({{winCount.enemy.wins}}/{{winCount.enemy.games}})</span></div>
+                    <div class="rate-bar"><i :style="{width: comparison.width + '%'}" /></div>
+                </div>
 				<n-tag
 					class="dashboard-loading"
 					:bordered="false"
@@ -171,14 +145,6 @@ const changeConfig = () => {
 		</div>
 
 		<div class="dashboard-actions">
-			<n-tag
-				class="dashboard-hint"
-				:bordered="false"
-				type="default"
-				:disabled="true"
-			>
-				对局中显示, 请将游戏窗口设置成【无边框】
-			</n-tag>
 			<n-button-group size="large">
 				<n-button
 					:focusable="false"
@@ -188,7 +154,7 @@ const changeConfig = () => {
 					type="default"
 				>
 					<template #icon>
-						<N-icon :size="20" :component="Bulb" />
+						<n-icon :size="20" :component="Bulb" />
 					</template>
 				</n-button>
 				<n-button
@@ -208,7 +174,7 @@ const changeConfig = () => {
 					type="default"
 				>
 					<template #icon>
-						<N-icon :size="20" :component="Refresh" />
+						<n-icon :size="20" :component="Refresh" />
 					</template>
 				</n-button>
 
@@ -219,7 +185,7 @@ const changeConfig = () => {
 					type="default"
 				>
 					<template #icon>
-						<N-icon :size="20" :component="CircleMinus" />
+						<n-icon :size="20" :component="CircleMinus" />
 					</template>
 				</n-button>
 				<n-popconfirm @positive-click="handleClose" :show-icon="false">
@@ -230,7 +196,7 @@ const changeConfig = () => {
 							type="default"
 						>
 							<template #icon>
-								<N-icon :size="20" :component="CircleX" />
+								<n-icon :size="20" :component="CircleX" />
 							</template>
 						</n-button>
 					</template>
@@ -263,7 +229,7 @@ const changeConfig = () => {
 			class="tips-modal-card bg-white text-neutral-900 px-6 py-4 rounded shadow-md dark:bg-neutral-900 dark:text-neutral-200"
 		>
 			<!-- Modal content goes here -->
-			<text class="text-xl">Tips</text>
+			<span class="text-xl">Tips</span>
 			<p class="my-1 text-red-500">
 				0：在游戏中显示，请将游戏窗口模式设置成【无边框】
 			</p>
@@ -281,7 +247,7 @@ const changeConfig = () => {
 						v-model:checked="config.isGameInTips"
 						@update:checked="changeConfig"
 					>
-						<text class="text-gray-400">不再自动弹出</text>
+						<span class="text-gray-400">不再自动弹出</span>
 					</n-checkbox>
 				</p>
 			</div>
@@ -388,4 +354,5 @@ const changeConfig = () => {
 		max-width: 210px;
 	}
 }
+.game-dashboard { height:48px; } .comparison { font-size:12px; } .comparison span { margin:0 5px; } .ally { color:var(--color-ally); } .enemy { color:var(--color-enemy); } .rate-bar { height:4px; background:var(--color-enemy); } .rate-bar i { display:block; height:100%; background:var(--color-ally); }
 </style>

@@ -1,6 +1,10 @@
 <script setup lang="ts">
+import { emitTo } from "@tauri-apps/api/event";
+import { Window } from "@tauri-apps/api/window";
+import { fourPlusOne } from "../utils/panel";
+import { assetPlaceholder } from "@/utils/assetUrl";
 import { computed, ref } from "vue";
-import { NAvatar, NButton, NCard, NResult, NTag } from "naive-ui";
+import { NAvatar, NButton, NCard, NResult, NPopover, NTag } from "naive-ui";
 import {
   ChampionRecentStats,
   OpponentMatchupStats,
@@ -13,7 +17,6 @@ import {
 import {
   confidenceLabel,
   formatRate,
-  partyGroupNames,
   partyGroupKindLabel,
   partyGroupTeammates,
   partyGroupTitle,
@@ -41,7 +44,7 @@ const {
 }>();
 
 const emits = defineEmits<{
-  showDetail: [gameId: number, summonerId: number, isFri: boolean, champId: number];
+  showDetail: [gameId: number, summonerId: number, isFri: boolean, champId: number, puuid?: string];
 }>();
 
 const selectedPuuid = ref<string | null>(null);
@@ -60,9 +63,9 @@ const hasMoreMatches = (matchList: RecentSumInfo["matchList"]) =>
 const showDetail = (
   gameId: number,
   summonerId: number,
-  champId: number,
+  champId: number, puuid?: string,
 ) => {
-  emits("showDetail", gameId, summonerId, isFri, champId);
+  emits("showDetail", gameId, summonerId, isFri, champId, puuid);
 };
 
 const toggleAnalysis = (puuid: string) => {
@@ -159,16 +162,18 @@ const teamGroupByPuuid = computed(() => {
 
 const groupForPlayer = (puuid: string) => teamGroupByPuuid.value.get(puuid);
 
-/**
- * 4-黑 + 路人判定：当组员数 ≥ 5 且「每位成员实际参与的同队场次」明显低于
- * 总场次时，组里至少有 1 名"低出勤路人"。比如 size=5 共 10 局同队，
- * 但 minMemberFrequency 只有 6（即有一位只参与了 6 局）。
- */
-const partyIsFourPlusOne = (group: PartyGroupAnalysis): boolean => {
-  if (group.members.length < 5) return false;
-  const minFreq = group.minMemberFrequency ?? 0;
-  return group.games > 0 && minFreq / group.games <= 0.6;
-};
+const partyIsFourPlusOne = (group: PartyGroupAnalysis) => fourPlusOne(group, sumList, teamGroups.value);
+async function openProfile(player: RecentSumInfo) {
+    const main = await Window.getByLabel("mainWindow");
+    const target = { puuid: player.puuid, summonerId: player.summonerId, summonerName: player.summonerName };
+    if (main) {
+        await main.show();
+        await emitTo("mainWindow", "navigate_summoner", target);
+    } else {
+        localStorage.setItem("pendingSummoner", JSON.stringify(target));
+        await emitTo("background","open_main_window");
+    }
+}
 const selectedPlayerGroup = computed(() =>
   selectedPlayer.value ? groupForPlayer(selectedPlayer.value.puuid) : undefined,
 );
@@ -223,12 +228,27 @@ const teamInsight = computed(() => {
   };
 });
 
+const playerChips = computed(() => new Map(sumList.map(player => {
+  const chips = [];
+  if (shouldShowHistoryStatus(player.historyStatus)) {
+    const status = player.historyStatus!;
+    chips.push({label: historyStatusLabel(status), detail: status.detail, style: `history-status-${status.kind}`});
+  }
+  const party = groupForPlayer(player.puuid);
+  if (party) chips.push({label: party.title, detail: `${party.title} · ${partyGroupTeammates(party.group, player.puuid)}`, style: "status-chip-party"});
+  const reports = player.recentAnalysis?.moderation;
+  if (reports?.reportCount) {
+    const label = reports.marked ? "黑名单" : "举报";
+    chips.push({label, detail: `${label} · ${reports.reportCount} 次举报`, style: ""});
+  }
+  return [player.puuid, chips] as const;
+})));
 </script>
 
 <template>
   <n-card
     size="small"
-    class="team-panel shadow"
+    class="team-panel shadow" :class="isFri ? 'ally-panel' : 'enemy-panel'"
     content-style="padding: 10px"
   >
     <div v-if="sumList.length !== 0" class="team-panel-content">
@@ -295,7 +315,7 @@ const teamInsight = computed(() => {
                 size="tiny"
                 :bordered="false"
                 type="warning"
-                :title="`${party.group.members.length - 4} 名成员在 ${party.group.games} 局里只参与了 ${party.group.minMemberFrequency} 局，路人场占比偏高`"
+                :title="`四人核心同队 ${party.group.games} 场，完整五人阵容同队 ${party.group.fullTeamGames ?? 0} 场`"
               >
                 4黑+1路人
               </n-tag>
@@ -328,7 +348,7 @@ const teamInsight = computed(() => {
               @click.stop="showDetail(0, 0, summoner.champId)"
               :size="44"
               :src="summoner.championUrl"
-              fallback-src="https://wegame.gtimg.com/g.26-r.c2d3c/helper/lol/assis/images/resources/usericon/4027.png"
+              :fallback-src="assetPlaceholder"
             />
               <div class="player-identity">
                 <div class="player-name" :title="summoner.summonerName">
@@ -366,44 +386,15 @@ const teamInsight = computed(() => {
               {{ loadingState.stage === "history" || analysisLoading ? "分析中…" : "暂无分析" }}
             </div>
 
-            <div
-              v-if="
-                shouldShowHistoryStatus(summoner.historyStatus) ||
-                groupForPlayer(summoner.puuid) ||
-                summoner.recentAnalysis?.moderation.reportCount
-              "
-              class="player-status-row"
-            >
-              <span
-                v-if="shouldShowHistoryStatus(summoner.historyStatus)"
-                class="status-chip status-chip-history"
-                :class="`history-status-${summoner.historyStatus?.kind}`"
-                :title="summoner.historyStatus?.detail"
-              >
-                {{ historyStatusLabel(summoner.historyStatus) }}
-                <span v-if="summoner.historyStatus?.cachedGames" class="status-chip-detail">
-                  ·{{ summoner.historyStatus.cachedGames }}场
-                </span>
-              </span>
-              <button
-                v-if="groupForPlayer(summoner.puuid)"
-                class="status-chip status-chip-party"
-                type="button"
-                :title="`${groupForPlayer(summoner.puuid)?.title}：${partyGroupNames(groupForPlayer(summoner.puuid)!.group)}`"
-                @click="toggleAnalysis(summoner.puuid)"
-              >
-                {{ groupForPlayer(summoner.puuid)?.title }} · 同组 {{ partyGroupTeammates(groupForPlayer(summoner.puuid)!.group, summoner.puuid) }}
-              </button>
-              <n-tag
-                v-if="summoner.recentAnalysis?.moderation.reportCount"
-                size="small"
-                :bordered="false"
-                :type="summoner.recentAnalysis.moderation.marked ? 'error' : 'info'"
-                @click.stop="toggleAnalysis(summoner.puuid)"
-                class="status-chip"
-              >
-                {{ summoner.recentAnalysis.moderation.marked ? "黑名单" : "举报" }}
-              </n-tag>
+            <div class="player-status-row">
+              <template v-for="(chip, index) in playerChips.get(summoner.puuid)" :key="chip.label">
+                <button v-if="index < 2" type="button" class="status-chip" :class="chip.style"
+                  :title="chip.detail" @click="toggleAnalysis(summoner.puuid)">{{ chip.label }}</button>
+              </template>
+              <n-popover v-if="(playerChips.get(summoner.puuid)?.length || 0) > 2">
+                <template #trigger><button class="status-more" type="button">+{{ playerChips.get(summoner.puuid)!.length - 2 }}</button></template>
+                <div v-for="chip in playerChips.get(summoner.puuid)!.slice(2)" :key="chip.label">{{chip.detail}}</div>
+              </n-popover>
             </div>
 
             <n-button text size="tiny" class="player-expand-button" @click="toggleAnalysis(summoner.puuid)">
@@ -416,13 +407,13 @@ const teamInsight = computed(() => {
             <div
               v-for="match in previewedMatches(summoner.matchList)"
               :key="match.gameId"
-              @click.stop="showDetail(match.gameId, summoner.summonerId, 0)"
+              @click.stop="showDetail(match.gameId, summoner.summonerId, 0, summoner.puuid)"
               class="match-history-row cursor-pointer"
             >
               <n-avatar
                 :size="32"
                 :src="match.champImg"
-                fallback-src="https://wegame.gtimg.com/g.26-r.c2d3c/helper/lol/assis/images/resources/usericon/4027.png"
+                :fallback-src="assetPlaceholder"
               />
               <n-tag
                 :type="match.isWin ? 'success' : 'error'"
@@ -457,6 +448,14 @@ const teamInsight = computed(() => {
           <n-button text size="tiny" @click="selectedPuuid = null">关闭</n-button>
         </div>
 
+        <div class="full-history">
+          <strong>完整历史记录（最近 20 场）</strong>
+          <n-button text @click="openProfile(selectedPlayer)">在主窗口查看完整档案</n-button>
+          <div class="history-grid"><button v-for="match in selectedPlayer.matchList.slice(0,20)" :key="match.gameId"
+            @click="showDetail(match.gameId, selectedPlayer.summonerId, 0, selectedPlayer.puuid)">
+            <img :src="match.champImg" width="24" height="24" />{{ match.isWin ? "胜" : "负" }} · {{ match.kills }}/{{ match.deaths }}/{{ match.assists }}
+          </button></div>
+        </div>
         <template v-if="selectedPlayer.recentAnalysis">
           <div class="grid grid-cols-4 gap-2 mb-3">
             <div class="rounded bg-gray-100 dark:bg-gray-800 p-2">
@@ -947,8 +946,9 @@ const teamInsight = computed(() => {
 }
 
 .team-player {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-row: span 2;
+  grid-template-rows: subgrid;
   min-width: 0;
   gap: 7px;
   padding: 9px 8px 8px;
@@ -958,16 +958,14 @@ const teamInsight = computed(() => {
   box-shadow: 0 2px 7px rgba(15, 23, 42, 0.045);
 }
 
-/* 概览区固定高度，保证两队五列的“最近战绩”从同一条基线开始。 */
-.player-overview {
-  display: flex;
-  flex: 0 0 246px;
-  flex-direction: column;
-  min-width: 0;
-  gap: 6px;
-  overflow: hidden;
-}
-
+/* 概览区共享行高，保证两队五列的“最近战绩”从同一条基线开始。 */
+.player-overview { display: grid; grid-template-rows: minmax(52px, auto) minmax(68px, auto) 1fr auto; min-width:0; gap:6px; }
+.player-expand-button { margin-top:auto; }
+.ally-panel .team-insight { background:color-mix(in srgb,var(--color-ally) 8%,var(--surface-card)); color:var(--color-ally); }
+.enemy-panel .team-insight { background:color-mix(in srgb,var(--color-enemy) 8%,var(--surface-card)); color:var(--color-enemy); }
+.history-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(106px,1fr)); gap:4px; }
+.history-grid button { display:flex; gap:5px; align-items:center; color:var(--text-primary); background:var(--surface-subtle); }
+.full-history { margin-block:12px; }
 .player-card-head {
   display: flex;
   align-items: center;
@@ -1065,17 +1063,20 @@ const teamInsight = computed(() => {
   display: block;
 }
 
+.status-more { grid-column:2; grid-row:2; color:var(--text-secondary); font-size:11px; }
 .player-status-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns:minmax(0,1fr) auto;
+  align-content:start;
+  align-items:center;
   gap: 3px;
   min-width: 0;
   padding: 1px 0 2px;
 }
 
 .status-chip {
-  display: inline-flex;
+  grid-column:1;
+  display:block;
   align-items: center;
   min-width: 0;
   padding: 2px 6px;

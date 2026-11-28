@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import { assetPlaceholder } from "@/utils/assetUrl";
 import {
-  NAvatar,
+  NAvatar, useMessage,
   NCard,
   NProgress,
   NSpace,
@@ -31,6 +32,12 @@ const {sumInfo} = defineProps<{
   sumInfo:{ info:summonerInfo }
 }>()
 
+const message = useMessage();
+async function copyId() {
+    const id = [sumInfo.info.name,sumInfo.info.tagLine].filter(Boolean).join("#");
+    try { await navigator.clipboard.writeText(id); message.success("已复制 " + id); }
+    catch { message.error("复制失败，请选择 Riot ID 后复制"); }
+}
 const matchStore = useMatchStore()
 
 const databaseStatus = ref({ available: false, message: "正在检查 PostgreSQL" });
@@ -108,17 +115,17 @@ watch(
       <div class="h-14 flex gap-x-2">
         <n-avatar class="avatarEffect" round :bordered="false" :size="56"
                   :src="sumInfo.info.imgUrl"
-                  fallback-src="https://wegame.gtimg.com/g.26-r.c2d3c/helper/lol/assis/images/resources/usericon/4027.png"
+                  :fallback-src="assetPlaceholder"
         />
         <n-space class="flex-grow" :size="[0,0]"
                  justify="space-between" vertical>
           <div class="flex justify-between">
             <!--昵称-->
-            <n-tag class="w-full justify-center" style="width: 164px;" type="success" :bordered="false" round>
+            <n-tag class="profile-name" data-copyable type="success" :bordered="false" round>
               <n-ellipsis style="max-width: 140px">
                 {{ sumInfo.info.name }}
               </n-ellipsis>
-            </n-tag>
+            </n-tag><button class="copy-id" @click="copyId" title="复制 Riot ID" aria-label="复制 Riot ID">⧉</button>
           </div>
 
           <div class="flex justify-between gap-x-3">
@@ -128,7 +135,7 @@ watch(
                border-radius: 12px">
               <div class="flex justify-between items-center gap-x-2">
                 <n-progress
-                  type="line"
+                  style="flex:1 1 auto;min-width:48px" type="line"
                   :show-indicator="false"
                   :percentage="sumInfo.info.xp"
                   status="warning"
@@ -136,11 +143,7 @@ watch(
 
                   :height="10"
                 />
-                <div style="padding-top: 1px;">
-                  <n-ellipsis style="max-width: 40px">
-                    {{ sumInfo.info.lv }}
-                  </n-ellipsis>
-                </div>
+                <span class="level-label">{{ sumInfo.info.lv }}</span>
               </div>
             </div>
           </div>
@@ -183,7 +186,7 @@ watch(
                 <n-skeleton height="45px" circle/>
                 <n-tag :bordered="false" round
                        style="width: 45px;height:22px;padding: 0 12px">
-                  <text class="absolute" style="top: 7px;right: 5px"></text>
+                  <span class="absolute" style="top: 7px;right: 5px"></span>
                 </n-tag>
               </n-space>
             </n-space>
@@ -200,10 +203,10 @@ watch(
         <n-collapse v-model:expanded-names="expandedCacheNames" arrow-placement="right">
           <n-collapse-item name="player-cache">
             <template #header>本玩家缓存派生总览</template>
-            <div class="cache-overview">
-              <span>{{ modeLabel(cacheModeKey) }} {{ formatNumber(cachedPlayerSummary.matches) }} 场</span>
-              <span>完整 {{ formatNumber(cachedPlayerSummary.completeMatches) }} 场</span>
-              <span>胜率 {{ formatRate(cachedPlayerWinRate) }}</span>
+            <div class="player-kpis">
+              <div><b>{{ formatNumber(cachedPlayerSummary.matches) }}</b><small>{{ modeLabel(cacheModeKey).replace("大乱斗","") || "大乱斗" }}场次</small></div>
+              <div><b>{{ formatNumber(cachedPlayerSummary.completeMatches) }}</b><small>完整阵容</small></div>
+              <div><b :style="{color: (cachedPlayerWinRate ?? 0)>=50?'var(--color-win)':'var(--color-loss)'}">{{ formatRate(cachedPlayerWinRate) }}</b><small>缓存胜率</small></div>
             </div>
             <div class="cache-note">
               最新缓存：{{ formatCacheTime(cachedPlayerSummary.latestGameCreation) }} ·
@@ -287,6 +290,11 @@ watch(
   font-size: 0.62rem;
   line-height: 1.4;
 }
+.level-label { flex:0 0 auto; white-space:nowrap; }
+.profile-name { min-width:0; user-select:text; } .copy-id {opacity:0;} .profile-name:hover + .copy-id,.copy-id:hover,.copy-id:focus {opacity:1;}
+.player-kpis {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;}
+.player-kpis div {display:grid; text-align:center; background:var(--surface-subtle); padding:4px; border-radius:5px;}
+.player-kpis b {font-size:14px;} .player-kpis small {white-space:nowrap;font-size:11px;color:var(--text-secondary);}
 </style>
 
 

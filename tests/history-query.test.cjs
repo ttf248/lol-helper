@@ -22,6 +22,8 @@ const game = id => ({ gameId: id, gameCreation: id, queueId: 420, source: 'postg
 const loadAnalytics = (database, api = {}) => createLoader({
   '@/utils/logger': { logger },
   '@/lcu/aboutMatch': api,
+  '@/utils/lcuStatus': { lcuStatus: { connected: true } },
+  '@/main/utils/request': { canRefreshModeration: () => false },
   '@/main/views/record/blackList': { default: class {} },
   '@/recentMatch/utils/databaseCache': database,
 })('src/recentMatch/utils/recentAnalytics.ts');

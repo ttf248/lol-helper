@@ -1,3 +1,7 @@
+import { TencentRsoPlatformId } from "@/resources/areaList";
+import { assetUrl } from "@/utils/assetUrl";
+import { initLcuStatus, lcuStatus } from "@/utils/lcuStatus";
+import { readLocalSumInfo } from "@/utils/localSumInfo";
 import { invokeLcu } from "./index";
 import {
 	lcuSummonerInfo,
@@ -6,7 +10,7 @@ import {
 import {
 	cacheSummoner,
 	getCachedSummonerById,
-	getCachedSummonerByPuuid,
+	getAppState, setAppState, getCachedSummonerFallback, searchCachedSummoners,
 	summonerRowToLcuInfo,
 } from "@/recentMatch/utils/databaseCache";
 
@@ -28,9 +32,9 @@ const buildSummonerInfo = (info: lcuSummonerInfo): summonerInfo => {
 			info.displayName ||
 			info.internalName,
 		currentId: info.summonerId,
-		lv: "Lv " + info.summonerLevel,
+		lv: info.summonerLevel ? "Lv " + info.summonerLevel : "离线档案",
 		xp,
-		imgUrl: `https://wegame.gtimg.com/g.26-r.c2d3c/helper/lol/assis/images/resources/usericon/${info.profileIconId}.png`,
+		imgUrl: assetUrl("usericon", `${info.profileIconId}.png`),
 	};
 };
 
@@ -66,71 +70,59 @@ const cachedSummonerMatchesName = (
 export const querySummonerInfo = async (
 	summonerId?: number | string,
 	summonerName?: string,
+    puuid?: string,
 ): Promise<summonerInfo | null> => {
-	// 1) PG 优先：有 summonerId 直接按 id 查 PG，没有就跳过。
-	if (
-		summonerId !== undefined &&
-		summonerId !== null &&
-		String(summonerId).trim() !== ""
-	) {
-		const numericId =
-			typeof summonerId === "number"
-				? summonerId
-				: Number.parseInt(String(summonerId), 10);
-		if (Number.isFinite(numericId) && numericId > 0) {
-			const cached = await getCachedSummonerById(numericId);
-			if (cached) {
-				return buildSummonerInfo(summonerRowToLcuInfo(cached));
-			}
-		}
-	} else if (summonerName !== undefined && summonerName.trim() !== "") {
-		// 按名字查时，PG 没有 name 索引。只能复用缓存中“名称确实匹配”的
-		// 当前行；不能仅按 localStorage 的当前 PUUID 返回，否则查询任意
-		// 队友昵称都会错误地得到当前玩家。
-		try {
-			const cachedPuuid = JSON.parse(
-				localStorage.getItem("sumInfo") || "null",
-			)?.puuid;
-			if (typeof cachedPuuid === "string" && cachedPuuid.length > 0) {
-				const cached = await getCachedSummonerByPuuid(cachedPuuid);
-				if (cached && cachedSummonerMatchesName(cached, summonerName)) {
-					return buildSummonerInfo(summonerRowToLcuInfo(cached));
-				}
-			}
-		} catch {
-			// localStorage 不可用时静默回退到 LCU
-		}
-	}
-
-	// 2) PG 未命中或不可用，走 LCU。
-	let endpoint: string;
-	if (
-		summonerId !== undefined &&
-		summonerId !== null &&
-		String(summonerId).trim() !== ""
-	) {
-		endpoint = `/lol-summoner/v1/summoners/${summonerId}`;
-	} else if (summonerName !== undefined && summonerName.trim() !== "") {
-		// LCU keeps this endpoint's query key as `name`; its value may be a
-		// Riot ID (GameName#TagLine) or a legacy summoner name.
-		const query = new URLSearchParams({ name: summonerName.trim() });
-		endpoint = `/lol-summoner/v1/summoners?${query.toString()}`;
-	} else {
-		endpoint = "/lol-summoner/v1/current-summoner";
-	}
-
-	const lcuInfo: lcuSummonerInfo | null = await invokeLcu("get", endpoint);
-
-	if (
-		lcuInfo === null ||
-		typeof lcuInfo.summonerId !== "number" ||
-		!lcuInfo.puuid
-	) {
-		return null;
-	}
-
-	// 3) 写回 PG 并等待一次性写入完成，后续同玩家才能稳定命中缓存。
-	await cacheSummoner(lcuInfo);
-
-	return buildSummonerInfo(lcuInfo);
+    await initLcuStatus();
+    const id = Number(summonerId) || 0;
+    const isLocal = !id && !summonerName && !puuid;
+    if (!isLocal) {
+        let cached = puuid ? await getCachedSummonerFallback(puuid) : null;
+        if (!cached && id) cached = await getCachedSummonerById(id) ?? await getCachedSummonerFallback(undefined, id);
+        if (!cached && summonerName) {
+            const rows = await searchCachedSummoners(summonerName);
+            const row = rows.find(row => cachedSummonerMatchesName(row, summonerName));
+            if (row) cached = await getCachedSummonerFallback(row.puuid);
+        }
+        if (cached) return buildSummonerInfo(summonerRowToLcuInfo(cached));
+    }
+    if (lcuStatus.connected) {
+        const endpoint = isLocal ? "/lol-summoner/v1/current-summoner"
+            : id ? `/lol-summoner/v1/summoners/${id}`
+            : puuid ? `/lol-summoner/v2/summoners/puuid/${encodeURIComponent(puuid)}`
+            : `/lol-summoner/v1/summoners?${new URLSearchParams({ name: summonerName!.trim() })}`;
+        const generation = lcuStatus.generation;
+        const info = await invokeLcu<lcuSummonerInfo>("get", endpoint);
+        if (info?.puuid && info.summonerId > 0 && generation === lcuStatus.generation) {
+            if (isLocal) {
+                const previous = readLocalSumInfo();
+                const region = lcuStatus.region || (previous.puuid === info.puuid ? previous.newPlatformId : "") || "";
+                const identity = { name: info.gameName || info.displayName, summonerId: info.summonerId, puuid: info.puuid,
+                    newPlatformId: region, platformId: TencentRsoPlatformId[region] || region };
+                localStorage.setItem("sumInfo", JSON.stringify(identity));
+                void setAppState("last_local_summoner", identity).catch(() => undefined);
+            }
+            await cacheSummoner(info);
+            return buildSummonerInfo(info);
+        }
+    }
+    if (!isLocal) return null;
+    const previous = readLocalSumInfo();
+    let cached = previous.puuid ? await getCachedSummonerFallback(previous.puuid) : null;
+    if (!cached) {
+        const saved = await getAppState<typeof previous>("last_local_summoner");
+        if (saved?.puuid) {
+            cached = await getCachedSummonerFallback(saved.puuid);
+            if (cached) localStorage.setItem("sumInfo", JSON.stringify(saved));
+        }
+    }
+    cached ??= await getCachedSummonerFallback();
+    if (!cached) return null;
+    const profile = buildSummonerInfo(summonerRowToLcuInfo(cached));
+    if (readLocalSumInfo().puuid !== profile.puuid) {
+        localStorage.setItem("sumInfo", JSON.stringify({puuid: profile.puuid, name: profile.name, summonerId: profile.currentId}));
+    }
+    return profile;
 };
+
+export const querySummonerByPuuid = (puuid: string, fallbackName?: string) =>
+    querySummonerInfo(undefined, fallbackName, puuid);

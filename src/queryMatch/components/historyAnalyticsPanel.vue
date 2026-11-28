@@ -70,6 +70,8 @@ const championImage = (championId: number) => {
     return url;
 };
 
+import { weekBuckets, inBucket, describeStreak } from "../utils/trend";
+const emit = defineEmits<{ openDetail: [gameId: number] }>();
 const props = defineProps<{ player: RecentSumInfo }>();
 const selectedMode = ref<MatchModeKey>(inferHistoryMode(props.player));
 const partyRankingMode = ref<PartyRankingMode>("frequency");
@@ -141,10 +143,9 @@ const { navigate } = useSummonerNavigation();
 const navigateToNetworkNode = (node: RecentNetworkNode) =>
   navigate(node as PartyMember);
 
-const partyAnalysisGames = computed(
-  () => snapshot.value?.actualGames || analysis.value?.actualGames || 0,
-);
-
+const snapshotGames = computed(() => snapshot.value?.actualGames ?? 0);
+const relationTotalGames = computed(() => analysis.value?.actualGames ?? cachedPlayerSummary.value.matches);
+const aram = computed(() => ["aram","hex-aram"].includes(selectedMode.value));
 const coverageRate = computed(() => {
   if (snapshot.value) return snapshot.value.quality.detailCoverage;
   const coverage = analysis.value?.dataCoverage;
@@ -222,14 +223,7 @@ const formatMetricDelta = (value: number | null | undefined) => {
   return `${value >= 0 ? "+" : ""}${value.toFixed(1)}`;
 };
 
-const streakLabel = computed(() => {
-  const current = snapshot.value;
-  if (selectedResult.value !== "all") return "筛选结果不计算连续场次";
-  if (!current || current.streakType === "none" || current.streakCount <= 0) {
-    return "暂无连续结果";
-  }
-  return `${current.streakCount} 场${current.streakType === "win" ? "连胜" : "连败"}`;
-});
+const streakLabel = computed(() => describeStreak(selectedResult.value, snapshot.value));
 
 const insightTagType = (kind: string) => {
   if (kind === "quality") return "info";
@@ -311,18 +305,13 @@ const databaseKey = (puuid: string, modeKey: MatchModeKey) =>
 const PARTY_TREND_PALETTE = [
   "#f97316", "#22c55e", "#06b6d4", "#a855f7", "#ec4899",
 ];
-const PARTY_TREND_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
-const PARTY_TREND_BUCKET_MS = 7 * 24 * 60 * 60 * 1000;
-const PARTY_TREND_BUCKETS = Math.round(
-  PARTY_TREND_WINDOW_MS / PARTY_TREND_BUCKET_MS,
-);
-
+const includePairs = ref<boolean | null>(null);
 const topPartyTrends = computed(() => {
-  const list = selectPartyGroups(analysis.value?.partyGroups || [], {
-    showSubgroups: false, mode: "frequency",
-  });
-  return list
-    .filter((group) => group.members.length >= 3)
+  const buckets = weekBuckets(Date.now());
+  const list = selectPartyGroups(analysis.value?.partyGroups || [], { showSubgroups: false, mode: "frequency" })
+    .filter(g => g.evidence?.some(e => !e.isCurrentMatch && buckets.some(b => inBucket(e.gameCreation,b))));
+  const pairs = includePairs.value ?? !list.some(g => g.members.length >= 3);
+  return list.filter(g => pairs || g.members.length >= 3)
     .sort((a, b) => (b.historicalGames ?? b.games) - (a.historicalGames ?? a.games))
     .slice(0, PARTY_TREND_PALETTE.length)
     .map((group) => {
@@ -343,23 +332,12 @@ const topPartyTrends = computed(() => {
 });
 
 const partyTrendBuckets = computed(() => {
-  const now = Date.now();
-  const bucketStarts: number[] = [];
-  for (let i = PARTY_TREND_BUCKETS - 1; i >= 0; i -= 1) {
-    bucketStarts.push(now - i * PARTY_TREND_BUCKET_MS);
-  }
-  return bucketStarts.map((bucketStart, index) => {
-    const bucketEnd = bucketStart + PARTY_TREND_BUCKET_MS;
-    const nextStart =
-      index < bucketStarts.length - 1 ? bucketStarts[index + 1] : Infinity;
+  return weekBuckets(Date.now()).map(bucket => {
+    const { start: bucketStart, end: bucketEnd } = bucket;
     const segments = topPartyTrends.value.map((trend, groupIndex) => {
       const count = trend.evidence.filter((evidence) => {
         if (evidence.isCurrentMatch) return false;
-        return (
-          evidence.gameCreation >= bucketStart &&
-          evidence.gameCreation < bucketEnd &&
-          evidence.gameCreation < nextStart
-        );
+        return inBucket(evidence.gameCreation, bucket);
       }).length;
       return { count, groupIndex, label: trend.label };
     });
@@ -367,14 +345,6 @@ const partyTrendBuckets = computed(() => {
     const label = `${formatBucketLabel(bucketStart)} → ${formatBucketLabel(bucketEnd)}`;
     return { total, segments, label, shortLabel: formatBucketLabel(bucketStart) };
   });
-});
-
-const partyTrendSpan = computed(() => {
-  const totalGames = topPartyTrends.value.reduce(
-    (sum, trend) => sum + trend.evidence.length,
-    0,
-  );
-  return Math.min(totalGames, 30);
 });
 
 // 共享纵轴比例，避免大量历史场次让柱子超出图表并遮挡其他卡片。
@@ -553,7 +523,7 @@ onBeforeUnmount(() => {
       <div>
         <div class="font-medium">历史战绩分析</div>
         <div class="text-xs text-gray-500">
-          {{ props.player.summonerName }} · 历史数据 · {{ modeLabel(selectedMode) }} · 已加载 {{ partyAnalysisGames }} 场
+          {{ props.player.summonerName }} · 当前窗口 · {{ modeLabel(selectedMode) }} · 最近 {{ snapshotGames }} 场（本地缓存共 {{ cachedPlayerSummary.matches }} 场）
         </div>
       </div>
       <div class="flex items-center gap-2">
@@ -687,13 +657,14 @@ onBeforeUnmount(() => {
               </div>
             </n-card>
             <n-card size="small" :bordered="false">
-              <div class="metric-label">最佳位置</div>
+              <template v-if="aram"><div class="metric-label">场均输出/分</div><strong>{{ formatMetric(snapshot.metrics.damagePerMinute.average) }}</strong><div class="metric-sub">胜负差 {{ formatMetricDelta(snapshot.metrics.damagePerMinute.delta) }} 伤害/分</div></template>
+              <template v-else><div class="metric-label">最佳位置</div>
               <div class="decision-value decision-value--text">
                 {{ snapshot.positions[0] ? positionName(snapshot.positions[0].position) : "--" }}
               </div>
               <div class="metric-sub" v-if="snapshot.positions[0]">
                 {{ snapshot.positions[0].games }} 场 · {{ formatRate(snapshot.positions[0].winRate) }}
-              </div>
+              </div></template>
             </n-card>
             <n-card size="small" :bordered="false">
               <div class="metric-label">样本可信度</div>
@@ -705,17 +676,9 @@ onBeforeUnmount(() => {
           <div class="dashboard-grid">
             <n-card size="small" title="最近战绩趋势" :bordered="false">
               <div v-if="snapshotTrend.length" class="trend-strip">
-                <div
-                  v-for="point in snapshotTrend"
-                  :key="point.gameId"
-                  class="trend-point"
-                  :class="trendClass(point.win)"
-                  :title="trendTitle(point)"
-                >
-                  <span class="trend-dot">{{ point.win ? "胜" : "负" }}</span>
-                  <span class="trend-champion">{{ championName(point.championId) }}</span>
-                  <span v-if="point.detailAvailable" class="trend-detail">详情</span>
-                </div>
+                <button v-for="point in snapshotTrend" :key="point.gameId" class="trend-avatar" :class="trendClass(point.win)" :title="trendTitle(point)" @click="emit('openDetail',point.gameId)">
+                  <img :src="championImage(point.championId)" width="28" height="28" /><small>{{ point.win ? "胜" : "负" }}</small>
+                </button>
               </div>
               <n-empty v-else size="small" description="暂无趋势数据" />
               <div class="trend-caption">从左到右为较早到最近；绿色为胜局，红色为败局。</div>
@@ -725,7 +688,7 @@ onBeforeUnmount(() => {
               <div v-if="snapshot.insights.length" class="insight-list">
                 <div v-for="insight in snapshot.insights.slice(0, 4)" :key="`${insight.kind}-${insight.title}`" class="insight-row">
                   <n-tag size="tiny" :type="insightTagType(insight.kind)">{{ insight.title }}</n-tag>
-                  <span>{{ insight.detail }}</span>
+                  <span>{{ insight.championId ? championName(insight.championId) + insight.detail : insight.positionKey ? positionName(insight.positionKey) + insight.detail : insight.detail }}</span>
                 </div>
               </div>
               <n-empty v-else size="small" description="暂无复盘提示" />
@@ -757,21 +720,21 @@ onBeforeUnmount(() => {
           </div>
 
           <div class="dashboard-grid">
-            <n-card size="small" title="英雄表现" :bordered="false">
+            <n-card :style="aram ? {gridColumn: '1/-1'} : {}" size="small" title="英雄表现" :bordered="false">
               <div v-if="snapshot.champions.length" class="analysis-table">
-                <div class="analysis-table-head"><span>英雄</span><span>场次</span><span>胜率</span><span>KDA</span><span>输出/分</span></div>
-                <div v-for="hero in snapshot.champions.slice(0, 8)" :key="hero.championId" class="analysis-table-row">
+                <div class="analysis-table-head" :class="{'aram-hero':aram}"><span>英雄</span><span>场次</span><span>胜率</span><span>KDA</span><span>输出/分</span><template v-if="aram"><span>承伤/分</span><span>经济/分</span></template></div>
+                <div v-for="hero in snapshot.champions.slice(0, aram ? 10 : 8)" :key="hero.championId" class="analysis-table-row" :class="{'aram-hero':aram}">
                   <span class="table-hero"><n-avatar :size="25" :src="championImage(hero.championId)" />{{ championName(hero.championId) }}</span>
                   <span>{{ hero.games }}</span>
                   <span :class="hero.winRate !== null && hero.winRate >= 50 ? 'value-positive' : 'value-negative'">{{ formatRate(hero.winRate) }}</span>
                   <span>{{ formatMetric(hero.averageKda) }}</span>
-                  <span>{{ formatMetric(hero.damagePerMinute) }}</span>
+                  <span>{{ formatMetric(hero.damagePerMinute) }}</span><template v-if="aram"><span>{{ formatMetric(hero.damageTakenPerMinute) }}</span><span>{{ formatMetric(hero.goldPerMinute) }}</span></template>
                 </div>
               </div>
               <n-empty v-else size="small" description="暂无英雄数据" />
             </n-card>
 
-            <n-card size="small" title="位置表现" :bordered="false">
+            <n-card v-if="!aram" size="small" title="位置表现" :bordered="false">
               <div v-if="snapshot.positions.length" class="analysis-table">
                 <div class="analysis-table-head"><span>位置</span><span>场次</span><span>胜率</span><span>KDA</span><span>视野/分</span></div>
                 <div v-for="item in snapshot.positions" :key="item.position" class="analysis-table-row">
@@ -822,7 +785,7 @@ onBeforeUnmount(() => {
         </div>
 
         <div v-if="!snapshot" class="two-columns">
-          <n-card size="small" title="英雄表现" :bordered="false">
+          <n-card :style="aram ? {gridColumn: '1/-1'} : {}" size="small" title="英雄表现" :bordered="false">
             <div v-if="analysis?.champions.length" class="hero-list">
               <div
                 v-for="hero in analysis?.champions.slice(0, 6)"
@@ -837,7 +800,7 @@ onBeforeUnmount(() => {
             <n-empty v-else size="small" description="暂无英雄数据" />
           </n-card>
 
-          <n-card size="small" title="位置表现" :bordered="false">
+          <n-card v-if="!aram" size="small" title="位置表现" :bordered="false">
             <div v-if="analysis?.positions.length" class="position-list">
               <div
                 v-for="position in analysis?.positions"
@@ -858,9 +821,9 @@ onBeforeUnmount(() => {
           </n-card>
         </div>
 
-        <n-card v-if="analysis && selectedResult === 'all'" size="small" title="队友协同表现" :bordered="false">
+        <n-card v-if="analysis" size="small" title="队友协同表现" :bordered="false">
           <div class="party-ranking-caption">
-            统计我与每名队友实际同队的对局；英雄和位置展示的是我在这些共同对局中的表现。
+            基于当前模式本地全量 {{ relationTotalGames }} 场记录，统计我与队友共同参赛时的表现。
           </div>
           <div v-if="analysis.teammateSynergy?.length" class="synergy-list">
             <div
@@ -888,17 +851,17 @@ onBeforeUnmount(() => {
               </div>
               <div class="text-xs text-gray-500">
                 一起 {{ item.games }} 场 · 我胜率 {{ formatRate(item.winRate) }} ·
-                常用英雄 {{ synergyChampionSummary(item) }} ·
-                常用位置 {{ synergyPositionSummary(item) }}
+                <img v-if="item.champions[0]" :src="championImage(item.champions[0].championId)" width="20" height="20" class="inline-block" /> 常用英雄 {{ synergyChampionSummary(item) }} ·
+                <span v-if="!aram && item.positions[0] && positionName(item.positions[0].position) !== '未知'">常用位置 {{ synergyPositionSummary(item) }}</span>
               </div>
             </div>
           </div>
           <n-empty v-else size="small" description="暂无完整队友协同数据" />
         </n-card>
 
-        <n-card v-if="analysis && selectedResult === 'all'" size="small" title="我常和谁开黑 · 组合 Top 5" :bordered="false">
+        <n-card v-if="analysis" size="small" title="我常和谁开黑 · 组合 Top 5" :bordered="false">
           <div class="party-ranking-caption">
-            基于当前模式已加载的 {{ partyAnalysisGames }} 场历史记录；
+            基于当前模式本地全量 {{ relationTotalGames }} 场历史记录；
             {{ partyRankingMode === "frequency" ? "常玩排行按共同同队场次排序" : "最佳胜率排行要求至少共同 5 场" }}。
           </div>
           <div class="party-ranking-toolbar">
@@ -986,9 +949,9 @@ onBeforeUnmount(() => {
           </div>
         </n-card>
 
-        <n-card v-if="topPartyTrends.length && selectedResult === 'all'" size="small" title="开黑关系趋势 · 近30场" :bordered="false">
+        <n-card v-if="analysis" size="small" title="开黑关系趋势 · 近 4 周（按周统计）" :bordered="false">
           <div class="party-trend-caption">
-            横轴：近 {{ partyTrendSpan }} 场对局时间；纵轴：每周同队场次。柱状按周分桶。
+            <button @click="includePairs=true" :aria-pressed="includePairs === true">含双人组</button> / <button @click="includePairs=false" :aria-pressed="includePairs === false">仅 3+ 人组</button>
           </div>
           <div class="party-trend-legend">
             <span
@@ -1000,15 +963,16 @@ onBeforeUnmount(() => {
               <span>{{ trend.label }}</span>
             </span>
           </div>
-          <div class="party-trend-chart">
+          <n-empty v-if="!partyTrendBuckets.some(b => b.total)" description="近 4 周暂无符合条件的同队记录" />
+          <div v-else class="party-trend-chart">
             <div
               v-for="(bucket, idx) in partyTrendBuckets"
               :key="idx"
               class="party-trend-bucket"
               :style="{ height: `${bucket.total * partyTrendScale}px` }"
-              :title="bucket.label"
+              :title="bucket.label + ' · ' + bucket.segments.map(s => s.label + ' ' + s.count + ' 场').join(' / ')"
             >
-              <div class="party-trend-stack">
+              <b class="bucket-total">{{ bucket.total }}</b><div class="party-trend-stack">
                 <div
                   v-for="(seg, segIdx) in bucket.segments"
                   :key="segIdx"
@@ -1025,9 +989,9 @@ onBeforeUnmount(() => {
           </div>
         </n-card>
 
-        <n-card v-if="analysis && selectedResult === 'all'" size="small" title="历史对局关系图" :bordered="false">
+        <n-card v-if="analysis" size="small" title="历史对局关系图" :bordered="false">
           <recent-network-graph
-            :analysis="analysis.network || null"
+            context-mode="history" :analysis="analysis.network || null"
             :on-node-click="navigateToNetworkNode"
           />
         </n-card>
@@ -1080,12 +1044,12 @@ onBeforeUnmount(() => {
   border: 1px solid rgba(24, 160, 88, 0.16);
   border-radius: 0.3rem;
   background: rgba(24, 160, 88, 0.045);
-  color: #666;
+  color: var(--text-secondary);
   font-size: 0.66rem;
 }
 
 .history-query-plan-label {
-  color: #18a058;
+  color: var(--color-win);
   font-weight: 600;
 }
 
@@ -1093,11 +1057,11 @@ onBeforeUnmount(() => {
 .metric-label,
 .metric-sub {
   font-size: 0.68rem;
-  color: #888;
+  color: var(--text-secondary);
 }
 
 .error-strip {
-  color: #d03050;
+  color: var(--color-loss);
   font-size: 0.75rem;
   margin: 0.35rem 0;
 }
@@ -1118,13 +1082,13 @@ onBeforeUnmount(() => {
   display: flex;
   justify-content: space-between;
   gap: 0.5rem;
-  color: #333;
+  color: var(--text-primary);
   font-size: 0.72rem;
   margin-bottom: 0.15rem;
 }
 
 .analysis-progress-text {
-  color: #888;
+  color: var(--text-secondary);
   font-size: 0.66rem;
   margin-top: 0.15rem;
 }
@@ -1140,7 +1104,7 @@ onBeforeUnmount(() => {
 }
 
 .window-hint {
-  color: #64748b;
+  color: var(--text-secondary);
   font-size: 0.68rem;
   white-space: nowrap;
 }
@@ -1167,13 +1131,13 @@ onBeforeUnmount(() => {
 .summary-status,
 .trend-caption,
 .coverage-caption {
-  color: #888;
+  color: var(--text-secondary);
   font-size: 0.66rem;
 }
 
 .summary-title {
   margin: 0.12rem 0;
-  color: #222;
+  color: var(--text-primary);
   font-size: 1.35rem;
   font-weight: 700;
 }
@@ -1199,7 +1163,7 @@ onBeforeUnmount(() => {
 
 .decision-value {
   margin: 0.15rem 0;
-  color: #222;
+  color: var(--text-primary);
   font-size: 1.12rem;
   font-weight: 700;
 }
@@ -1212,11 +1176,11 @@ onBeforeUnmount(() => {
 }
 
 .value-positive {
-  color: #18a058;
+  color: var(--color-win);
 }
 
 .value-negative {
-  color: #d03050;
+  color: var(--color-loss);
 }
 
 .trend-strip {
@@ -1233,7 +1197,7 @@ onBeforeUnmount(() => {
   flex-direction: column;
   flex: 0 0 2.3rem;
   gap: 0.15rem;
-  color: #777;
+  color: var(--text-secondary);
   font-size: 0.56rem;
 }
 
@@ -1265,7 +1229,7 @@ onBeforeUnmount(() => {
 }
 
 .trend-detail {
-  color: #18a058;
+  color: var(--color-win);
   font-size: 0.5rem;
 }
 
@@ -1285,7 +1249,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: flex-start;
   gap: 0.35rem;
-  color: #666;
+  color: var(--text-secondary);
   font-size: 0.68rem;
   line-height: 1.45;
 }
@@ -1301,20 +1265,20 @@ onBeforeUnmount(() => {
   grid-template-columns: minmax(4.2rem, 1fr) 4.3rem 4.3rem 3.4rem;
   align-items: center;
   gap: 0.25rem;
-  color: #555;
+  color: var(--text-secondary);
   font-size: 0.66rem;
 }
 
 .comparison-label {
-  color: #333;
+  color: var(--text-primary);
 }
 
 .comparison-value--loss {
-  color: #d03050;
+  color: var(--color-loss);
 }
 
 .comparison-delta {
-  color: #18a058;
+  color: var(--color-win);
   text-align: right;
 }
 
@@ -1328,12 +1292,12 @@ onBeforeUnmount(() => {
   display: flex;
   justify-content: space-between;
   gap: 0.4rem;
-  color: #888;
+  color: var(--text-secondary);
   font-size: 0.68rem;
 }
 
 .quality-grid strong {
-  color: #333;
+  color: var(--text-primary);
   font-weight: 600;
 }
 
@@ -1354,14 +1318,14 @@ onBeforeUnmount(() => {
 
 .analysis-table-head {
   padding-bottom: 0.25rem;
-  color: #999;
+  color: var(--text-secondary);
   font-size: 0.6rem;
   border-bottom: 1px solid rgba(128, 128, 128, 0.14);
 }
 
 .analysis-table-row {
   min-height: 1.8rem;
-  color: #555;
+  color: var(--text-secondary);
   border-bottom: 1px solid rgba(128, 128, 128, 0.08);
 }
 
@@ -1429,7 +1393,7 @@ onBeforeUnmount(() => {
 }
 
 .synergy-name--clickable:hover {
-  color: #18a058;
+  color: var(--color-win);
   text-decoration: underline dotted;
 }
 
@@ -1470,13 +1434,13 @@ onBeforeUnmount(() => {
 }
 
 .opponent-name:hover {
-  color: #d03050;
+  color: var(--color-loss);
   text-decoration: underline dotted;
 }
 
 .party-ranking-caption,
 .party-ranking-note {
-  color: #888;
+  color: var(--text-secondary);
   font-size: 0.68rem;
   line-height: 1.5;
 }
@@ -1487,7 +1451,7 @@ onBeforeUnmount(() => {
 
 .party-trend-caption {
   font-size: 12px;
-  color: #6b7280;
+  color: var(--text-secondary);
   margin-bottom: 0.45rem;
 }
 
@@ -1496,7 +1460,7 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   gap: 0.6rem;
   font-size: 11px;
-  color: #4b5563;
+  color: var(--text-secondary);
   margin-bottom: 0.5rem;
 }
 
@@ -1650,7 +1614,7 @@ onBeforeUnmount(() => {
 }
 
 .empty-note {
-  color: #888;
+  color: var(--text-secondary);
   font-size: 0.75rem;
 }
 
@@ -1678,4 +1642,9 @@ onBeforeUnmount(() => {
     align-items: flex-start;
   }
 }
+.analysis-table .aram-hero {grid-template-columns: 2fr repeat(6,1fr);}
+.trend-avatar { width:32px; height:32px; position:relative; flex:none; border-radius:50%; overflow:hidden; border:2px solid var(--color-win); padding:0; }
+.trend-avatar.trend-point--loss {border-color:var(--color-loss);}
+.trend-avatar small {position:absolute; bottom:0; right:0; color:white; background:#1f2937; font-size:9px;}
+.bucket-total {position:absolute; bottom:100%; width:100%; text-align:center;}
 </style>

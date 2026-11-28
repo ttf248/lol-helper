@@ -20,6 +20,8 @@ const fullGame = (gameId = 1, gameCreation = Date.now()) => ({
 const analyticsPath = 'src/recentMatch/utils/recentAnalytics.ts';
 const makeAnalytics = (services = {}) => createLoader({
   '@/utils/logger': { logger: silentLogger },
+  '@/utils/lcuStatus': { lcuStatus: { connected: true } },
+  '@/main/utils/request': { canRefreshModeration: () => false },
   '@/lcu/aboutMatch': {},
   '@/main/views/record/blackList': { default: class {} },
   '@/recentMatch/utils/databaseCache': {},

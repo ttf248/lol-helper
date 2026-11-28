@@ -1,3 +1,4 @@
+import { listen } from "@tauri-apps/api/event";
 import { invokeLcu } from "./index";
 import { SgpMatchHistoryService } from "./sgpMatch";
 import {
@@ -120,11 +121,20 @@ const tokenFetcher = async (): Promise<string | null> => {
 			entitlements_token_bytes: entitlements.token?.length ?? 0,
 		},
 		durationMs: Date.now() - startedAt,
-	}, JSON.stringify(entitlements));
+	});
 	return entitlements.accessToken;
 };
 
 const sgpService = new SgpMatchHistoryService(tokenFetcher);
+let historySession = 0;
+export function resetSgpAuth(reason = "session changed") {
+    historySession++;
+    inFlightHistoryRequests.clear();
+    sgpService.invalidateAuth(reason);
+}
+for (const event of ["lcu_connection_changed", "lcu_account_changed"]) {
+    void listen(event, () => resetSgpAuth(event));
+}
 
 // 共享历史接口调用模板：current-summoner 与 PUUID endpoint 的查询、
 // 校验、分页检测逻辑几乎完全相同，差异仅在 URL / 标签名 / 是否带
@@ -845,12 +855,13 @@ const queryMatchHistoryWithSourceInternal = (
 		return pending;
 	}
 
+	const session = historySession;
 	const request = queryMatchHistoryWithSourceInternalUncached(
 		puuid,
 		begIndex,
 		endIndex,
 		fullParticipants,
-	);
+	).then(result => session === historySession ? result : null);
 	inFlightHistoryRequests.set(key, request);
 	void request.then(
 		() => {

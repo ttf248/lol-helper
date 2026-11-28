@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { edgePath, nodePoint } from "@/queryMatch/utils/trend";
+import { computed, ref } from "vue";
 import { NTag } from "naive-ui";
 import {
   RecentNetworkAnalysis,
@@ -7,25 +8,24 @@ import {
   RecentNetworkNode,
 } from "@/recentMatch/utils/queryTypes";
 
-const { analysis, onNodeClick } = defineProps<{
+const { analysis, onNodeClick, contextMode = "match" } = defineProps<{
+  contextMode?: "history" | "match";
   analysis: RecentNetworkAnalysis | null;
   /** 节点点击回调；不传则节点不可点击。 */
   onNodeClick?: (node: RecentNetworkNode) => void;
 }>();
 
 const nodePositions = computed(() => {
-  const result = new Map<string, { x: number; y: number }>();
-  for (const node of analysis?.nodes || []) {
-    result.set(node.puuid, {
-      x: 90 + node.teamIndex * 220,
-      y: node.team === "friend" ? 48 : 188,
-    });
+  const result = new Map<string, ReturnType<typeof nodePoint>>();
+  for (const team of ["friend","enemy"]) {
+    const nodes = (analysis?.nodes ?? []).filter(n => n.team === team).sort((a,b) => a.teamIndex-b.teamIndex);
+    nodes.forEach((n,i) => result.set(n.puuid, nodePoint(i,nodes.length,team === "friend")));
   }
   return result;
 });
 
 const positionOf = (puuid: string) =>
-  nodePositions.value.get(puuid) || { x: 0, y: 0 };
+  nodePositions.value.get(puuid) || { x: 0, y: 0, index: 0 };
 
 const nodeOf = (puuid: string): RecentNetworkNode | undefined =>
   analysis?.nodes.find((node) => node.puuid === puuid);
@@ -39,6 +39,13 @@ const edgeColor = (edge: RecentNetworkEdge) => {
 const edgeWidth = (edge: RecentNetworkEdge) =>
   Math.min(6, 1 + edge.sharedGames / 4);
 
+const hoveredNode = ref(""), hoveredEdge = ref<RecentNetworkEdge | null>(null);
+const opacity = (edge: RecentNetworkEdge) => hoveredEdge.value ? (hoveredEdge.value === edge ? 0.92 : 0.12)
+    : hoveredNode.value ? ([edge.source,edge.target].includes(hoveredNode.value) ? 0.92 : 0.12) : 0.42;
+const nodeDescription = (node: RecentNetworkNode) => {
+    const edges = analysis?.edges.filter(e => [e.source,e.target].includes(node.puuid)) || [];
+    return `${node.summonerName} · 同队 ${edges.reduce((n,e) => n+e.sameTeamGames,0)} 场 · 交手 ${edges.reduce((n,e) => n+e.opposedGames,0)} 场`;
+};
 const sortedEdges = computed(() =>
   [...(analysis?.edges || [])].sort(
     (left, right) => right.sharedGames - left.sharedGames,
@@ -52,7 +59,7 @@ const edgeDescription = (edge: RecentNetworkEdge) => {
   const source = nodeOf(edge.source)?.summonerName || "玩家";
   const target = nodeOf(edge.target)?.summonerName || "玩家";
   if (edge.sameTeamGames >= edge.opposedGames) {
-    return `${source} + ${target}：同队 ${edge.sameTeamGames} 场`;
+    return `${source} + ${target}：同队 ${edge.sameTeamGames} 场 · 胜率 ${edge.sameTeamGames ? (100 * edge.sameTeamWins/edge.sameTeamGames).toFixed(1) : "—"}%`;
   }
   return `${source} ↔ ${target}：对手 ${edge.opposedGames} 场`;
 };
@@ -68,25 +75,25 @@ const edgeDescription = (edge: RecentNetworkEdge) => {
     </div>
 
     <div v-if="analysis && analysis.nodes.length" class="rounded border border-gray-200 dark:border-gray-700 p-2">
-      <svg viewBox="0 0 1050 240" width="100%" height="240" role="img" aria-label="历史对局关系图">
-        <line
+      <svg viewBox="0 0 1050 320" width="100%" role="img" aria-label="历史对局关系图">
+        <path fill="none"
           v-for="edge in sortedEdges"
           :key="`${edge.source}-${edge.target}`"
-          :x1="positionOf(edge.source).x"
-          :y1="positionOf(edge.source).y"
-          :x2="positionOf(edge.target).x"
-          :y2="positionOf(edge.target).y"
+          :d="edgePath(positionOf(edge.source),positionOf(edge.target))"
+          @mouseenter="hoveredEdge=edge" @mouseleave="hoveredEdge=null"
           :stroke="edgeColor(edge)"
           :stroke-width="edgeWidth(edge)"
           stroke-linecap="round"
-          opacity="0.42"
-        />
+          :opacity="opacity(edge)"
+        ><title>{{ edgeDescription(edge) }}</title></path>
         <g
           v-for="node in analysis.nodes"
           :key="node.puuid"
           :class="{ 'cursor-pointer': !!onNodeClick }"
+          @mouseenter="hoveredNode=node.puuid" @mouseleave="hoveredNode=''"
           @click="onNodeClick?.(node)"
         >
+          <title>{{ nodeDescription(node) }}</title>
           <circle
             :cx="positionOf(node.puuid).x"
             :cy="positionOf(node.puuid).y"
@@ -115,8 +122,8 @@ const edgeDescription = (edge: RecentNetworkEdge) => {
             {{ displayName(node.summonerName) }}
           </text>
         </g>
-        <text x="8" y="18" fill="#2080f0" font-size="11">友方</text>
-        <text x="8" y="232" fill="#d03050" font-size="11">敌方</text>
+        <text x="8" y="18" fill="#2080f0" font-size="11">{{ contextMode === 'history' ? '常玩队友' : '友方' }}</text>
+        <text x="8" y="314" fill="#d03050" font-size="11">{{ contextMode === 'history' ? '常见对手' : '敌方' }}</text>
       </svg>
 
       <div class="flex gap-3 text-gray-500 mb-2">
@@ -127,8 +134,8 @@ const edgeDescription = (edge: RecentNetworkEdge) => {
 
       <div v-if="sortedEdges.length" class="grid grid-cols-2 gap-x-3 gap-y-1">
         <div v-for="edge in sortedEdges.slice(0, 12)" :key="`detail-${edge.source}-${edge.target}`" class="flex justify-between">
-          <span class="truncate mr-2">{{ edgeDescription(edge) }}</span>
-          <span class="whitespace-nowrap">{{ edge.sharedGames }}场</span>
+          <span class="truncate mr-2">{{ nodeOf(edge.source)?.summonerName }} ↔ {{ nodeOf(edge.target)?.summonerName }}</span>
+          <span class="whitespace-nowrap">同队 {{ edge.sameTeamGames }} 场 · 交手 {{ edge.opposedGames }} 场</span>
         </div>
       </div>
       <div v-else class="text-gray-500 text-center py-3">暂无足够的共同历史对局。</div>

@@ -3,6 +3,8 @@ const { createLoader } = require('../tests/load-ts.cjs');
 const file = 'src/recentMatch/utils/recentAnalytics.ts';
 const api = createLoader({
   '@/utils/logger': { logger: { debug() {}, info() {}, warn() {} } },
+  '@/utils/lcuStatus': { lcuStatus: { connected: true } },
+  '@/main/utils/request': { canRefreshModeration: () => false },
   '@/lcu/aboutMatch': {}, '@/main/views/record/blackList': {}, '@/recentMatch/utils/databaseCache': {},
 }, { [file]: ['applyTeamAnalysis'] })(file);
 

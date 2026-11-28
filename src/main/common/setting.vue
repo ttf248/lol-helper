@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Ref, ref } from "vue";
+import { Ref, ref, onMounted } from "vue";
 import { ConfigSettingTypes } from "@/background/types/";
 import {
 	NDrawerContent,
@@ -10,62 +10,38 @@ import {
 	NList,
 	NListItem,
 	NScrollbar,
-	useDialog,
 } from "naive-ui";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { invoke } from "@tauri-apps/api/core";
 
-// localStorage.getItem 直接返回 string | null；corrupt JSON 也会让 JSON.parse
-// 抛错。先用安全 parse 包一层，避免设置面板直接白屏。
-const readConfig = (): ConfigSettingTypes => {
-	const raw = localStorage.getItem("configSetting");
-	if (raw === null) return {} as ConfigSettingTypes;
-	try {
-		const parsed: unknown = JSON.parse(raw);
-		if (
-			parsed === null ||
-			typeof parsed !== "object" ||
-			Array.isArray(parsed)
-		) {
-			return {} as ConfigSettingTypes;
-		}
-		return parsed as ConfigSettingTypes;
-	} catch (error) {
-		console.warn("configSetting 解析失败，使用空对象", error);
-		return {} as ConfigSettingTypes;
-	}
-};
-const config: Ref<ConfigSettingTypes> = ref(readConfig());
-const theme = localStorage.getItem("theme") || "light";
-const dialog = useDialog();
+import { theme, setTheme } from "@/utils/themeBus";
+import { readConfigSetting, saveConfigSetting } from "@/background/utils/config";
+import { getDatabaseStatus } from "@/recentMatch/utils/databaseCache";
+const config: Ref<ConfigSettingTypes> = ref(readConfigSetting());
+const database = ref("正在连接 PostgreSQL");
+const size = ref(0);
+async function updateStorage() {
+    database.value = (await getDatabaseStatus()).message;
+    size.value = await invoke<number>("asset_cache_size");
+}
+async function reconnect() {
+    try { await invoke("reconnect_database"); } finally { await updateStorage(); }
+}
+async function clearImages() {
+    await invoke("clear_asset_cache");
+    await updateStorage();
+}
+onMounted(updateStorage);
 declare const __APP_VERSION__: string;
 const version = __APP_VERSION__;
 
 const saveConfig = () => {
-	localStorage.setItem("configSetting", JSON.stringify(config.value));
+	saveConfigSetting(config.value);
 };
-// 切换主题
-const handleThemeChange = () => {
-	dialog.warning({
-		title: "Tips",
-		content: "主题切换将重启本地试验台, 是否执行操作o.O?",
-		showIcon: true,
-		positiveText: "确认",
-		negativeText: "取消",
-		maskClosable: true,
-		closable: false,
-		autoFocus: false,
-		style: "margin:8px;max-width:334px",
-		onPositiveClick: async () => {
-			// 兜底写一份，确保即使 theme 变量初始为空时也能正确切换。
-			if (theme !== "dark") {
-				localStorage.setItem("theme", "dark");
-			} else {
-				localStorage.setItem("theme", "light");
-			}
-			await relaunch();
-		},
-	});
+const changeTheme = (value: "light" | "dark") => {
+    config.value.theme = value;
+    saveConfig();
+    void setTheme(value);
 };
 // 设置自动吸附配置
 const changeAutoAdhere = async (key: number) => {
@@ -110,7 +86,7 @@ const restart = async () => {
 								:checked="theme === 'light'"
 								value="light"
 								name="basic-demo"
-								@click="handleThemeChange"
+								@click="changeTheme('light')"
 							>
 								白羽清风
 							</n-radio>
@@ -118,7 +94,7 @@ const restart = async () => {
 								:checked="theme === 'dark'"
 								value="dark"
 								name="basic-demo"
-								@click="handleThemeChange"
+								@click="changeTheme('dark')"
 							>
 								幽黑星空
 							</n-radio>
@@ -133,24 +109,21 @@ const restart = async () => {
 						<div class="flex flex-grow justify-between">
 							<n-radio
 								:checked="config.lolTracker === 0"
-								value="light"
-								name="basic-demo"
+								:value="0" name="lol-tracker"
 								@click="changeAutoAdhere(0)"
 							>
 								关闭
 							</n-radio>
 							<n-radio
 								:checked="config.lolTracker === 1"
-								value="dark"
-								name="basic-demo"
+								:value="1" name="lol-tracker"
 								@click="changeAutoAdhere(1)"
 							>
 								左侧
 							</n-radio>
 							<n-radio
 								:checked="config.lolTracker === 2"
-								value="dark"
-								name="basic-demo"
+								:value="2" name="lol-tracker"
 								@click="changeAutoAdhere(2)"
 							>
 								右侧
@@ -200,7 +173,10 @@ const restart = async () => {
 						关闭自动打开后，进入游戏需点击右下角图标</n-tag
 					>
 				</n-list-item>
-				<n-list-item style="padding-bottom: 0px">
+				                <n-list-item><div class="flex justify-between items-center"><span>{{ database }}</span><n-button size="small" @click="reconnect">重连数据库</n-button></div></n-list-item>
+                <n-list-item><div class="flex justify-between items-center"><span>离线图片缓存 · {{ (size / 1048576).toFixed(1) }} MiB</span><n-button size="small" @click="clearImages">清理缓存</n-button></div></n-list-item>
+                <n-list-item><div class="flex justify-between items-center"><span>启用远程黑名单服务</span><n-switch v-model:value="config.enableRemoteModeration" @update:value="saveConfig" /></div></n-list-item>
+<n-list-item style="padding-bottom: 0px">
 					<div class="flex justify-between items-center">
 						<n-tag :bordered="false" size="small">
 							测试版本 {{ version }}

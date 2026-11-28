@@ -1,14 +1,20 @@
-import {invoke} from "@tauri-apps/api/core";
+import { invoke } from "@tauri-apps/api/core";
 
-export const invokeLcu = <T>(method: string, uri: string, body: string = ''): Promise<T | null> => {
-  return invoke<T | null>("invoke_lcu", {method: method, uri: uri, body: body})
-    .then((result) => {
-      if (result === null) {
-        return null
-      }
-      return result as T
-    })
-    .catch(() => {
-      return null
-    })
+export interface LcuError {
+    code: "CLIENT_OFFLINE" | "AUTH_EXPIRED" | "HTTP_ERROR" | "TIMEOUT" | "NETWORK" | "INVALID_METHOD";
+    status: number | null;
+    message: string;
+    retriable: boolean;
 }
+export const invokeLcuDetailed = async <T>(method: string, uri: string, body = "") => {
+    try { return { ok: true as const, data: await invoke<T>("invoke_lcu", { method, uri, body }) }; }
+    catch (cause) {
+        const error: LcuError = typeof cause === "object" && cause !== null && "code" in cause
+            ? cause as LcuError : { code: "NETWORK", message: String(cause), status: null, retriable: true };
+        return { ok: false as const, error };
+    }
+};
+export const invokeLcu = async <T>(method: string, uri: string, body = ""): Promise<T | null> => {
+    const result = await invokeLcuDetailed<T>(method, uri, body);
+    return result.ok ? result.data : null;
+};
