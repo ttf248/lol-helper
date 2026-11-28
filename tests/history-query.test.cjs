@@ -151,3 +151,19 @@ test('an invalidated team query cannot replace the result of a newer shared read
   assert.equal((await db.getCachedTeamHistory(q))[0].gameId,2);
   assert.equal(calls.length,2);
 });
+
+test('a completed old profile read cannot refill the alternate identity key after reset', async () => {
+  const pending = deferred();
+  const commands = [];
+  const db = loadDatabase(async command => {
+    commands.push(command);
+    if (command === 'get_cached_summoner_by_id') return pending.promise;
+    return { puuid: 'profile', summonerId: 7, summonerName: 'new' };
+  });
+  const old = db.getCachedSummonerById(7);
+  db.resetDatabaseCache('new session');
+  pending.resolve({ puuid: 'profile', summonerId: 7, summonerName: 'old' });
+  await old;
+  assert.equal((await db.getCachedSummonerByPuuid('profile')).summonerName, 'new');
+  assert.deepEqual(commands, ['get_cached_summoner_by_id', 'get_cached_summoner_by_puuid']);
+});
