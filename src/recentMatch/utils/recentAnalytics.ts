@@ -7,7 +7,7 @@ import { Games } from "@/lcu/types/queryMatchLcuTypes";
 import { GamesBySgp } from "@/lcu/types/queryMatchSgpGameTypes";
 import BlackList from "@/main/views/record/blackList";
 import { Hater } from "@/main/views/record/blackListTypes";
-import { cacheHistory, getCachedHistory, getCachedPlayerSummary, getCachedTeamHistory } from "@/recentMatch/utils/databaseCache";
+import { cacheHistory, getCachedHistory, getCachedPlayerSummary, getCachedTeamHistory, getDatabaseCacheRevision } from "@/recentMatch/utils/databaseCache";
 import { isModeQueue, MatchModeKey, modeForQueue } from "@/recentMatch/utils/matchMode";
 import {
   ChampionRecentStats,
@@ -1892,6 +1892,7 @@ const computePlayerRelations = async (
   snapshot: PlayerHistorySnapshot,
   baseAnalysis: PlayerRecentAnalysis,
   onProgress?: PlayerAnalysisProgressHandler,
+  signal?: AbortSignal,
 ): Promise<PlayerRecentAnalysis> => {
   // 单个用户的默认面板也需要展示关系分析。历史详情已经包含每局的
   // participant，因此可以从同一份缓存构造共同对局快照，不必为每个队友
@@ -1906,7 +1907,12 @@ const computePlayerRelations = async (
       sourceEndpoints: string[];
     }
   >();
+  let scannedGames = 0;
   for (const game of snapshot.games.values()) {
+    if (++scannedGames % 100 === 0) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      checkAnalysisSignal(signal);
+    }
     const ownParticipant = findPlayerParticipant(game, player);
     if (!ownParticipant || ownParticipant.teamId <= 0) continue;
     for (const participant of game.participants) {
@@ -1970,7 +1976,9 @@ const computePlayerRelations = async (
       });
     }
   });
+  checkAnalysisSignal(signal);
   const moderationMap = await loadModerationMap(selectedPlayers);
+  checkAnalysisSignal(signal);
 
   onProgress?.({
     stage: "relations",
@@ -2007,10 +2015,49 @@ const computePlayerRelations = async (
  * 首页"历史分析"专用入口：优先按 gameCreation DESC 读取 PostgreSQL
  * 本地缓存；发现参与者不完整时，补拉完整队伍并回写同一批对局。
  */
+const playerAnalysisCache = new Map<string, {
+  revision: number; fetchedAt: number; value: PlayerRecentAnalysis;
+}>();
+const hydrationAttempts = new Map<string, { fingerprint: string; attemptedAt: number }>();
+const ANALYSIS_CACHE_TTL_MS = 5 * 60 * 1000;
+const HYDRATION_RETRY_MS = 5 * 60 * 1000;
+const checkAnalysisSignal = (signal?: AbortSignal) => {
+  if (signal?.aborted) throw new DOMException("历史分析任务已取消", "AbortError");
+};
+
 export const loadPlayerCacheAnalysis = async (
   player: RecentSumInfo,
   modeKey: MatchModeKey,
   onProgress?: PlayerAnalysisProgressHandler,
+  signal?: AbortSignal,
+): Promise<PlayerRecentAnalysis> => {
+  checkAnalysisSignal(signal);
+  const key = `${player.puuid}|${modeKey}|${player.summonerName}`;
+  const revision = getDatabaseCacheRevision();
+  const cached = playerAnalysisCache.get(key);
+  if (cached && cached.revision === revision && Date.now() - cached.fetchedAt < ANALYSIS_CACHE_TTL_MS) {
+    onProgress?.({ stage: "done", completed: 1, total: 1, percentage: 100,
+      message: `已复用历史分析：${cached.value.actualGames} 场`, analysis: cached.value });
+    return cached.value;
+  }
+  const value = await computePlayerCacheAnalysis(player, modeKey, onProgress, signal);
+  checkAnalysisSignal(signal);
+  // 分析期间发生写入时不缓存结果，避免与并发新增数据混用。
+  if (revision === getDatabaseCacheRevision()) {
+    playerAnalysisCache.delete(key);
+    playerAnalysisCache.set(key, { revision, fetchedAt: Date.now(), value });
+    while (playerAnalysisCache.size > 12) {
+      playerAnalysisCache.delete(playerAnalysisCache.keys().next().value!);
+    }
+  }
+  return value;
+};
+
+const computePlayerCacheAnalysis = async (
+  player: RecentSumInfo,
+  modeKey: MatchModeKey,
+  onProgress?: PlayerAnalysisProgressHandler,
+  signal?: AbortSignal,
 ): Promise<PlayerRecentAnalysis> => {
   const startedAt = Date.now();
   logger.info({
@@ -2026,6 +2073,7 @@ export const loadPlayerCacheAnalysis = async (
   });
 
   const summary = await getCachedPlayerSummary(player.puuid, modeKey);
+  checkAnalysisSignal(signal);
   const totalCached = summary.matches;
 
   onProgress?.({
@@ -2043,6 +2091,7 @@ export const loadPlayerCacheAnalysis = async (
   const PAGE = HISTORY_CACHE_PAGE_SIZE;
   const collected: NormalizedHistoryGame[] = [];
   for (let offset = 0; offset < totalCached; offset += PAGE) {
+    checkAnalysisSignal(signal);
     const limit = Math.min(PAGE, totalCached - offset);
     if (limit <= 0) break;
     const games = await getCachedHistory({
@@ -2051,7 +2100,9 @@ export const loadPlayerCacheAnalysis = async (
       limit,
       offset,
     });
+    checkAnalysisSignal(signal);
     collected.push(...games);
+    if (games.length === 0) throw new Error("历史分页读取中断，请稍后刷新重试");
     onProgress?.({
       stage: "cache",
       completed: Math.min(collected.length, totalCached),
@@ -2083,6 +2134,7 @@ export const loadPlayerCacheAnalysis = async (
     message: `已合并 ${gamesMap.size} 场本地缓存，准备个人统计`,
   });
 
+  checkAnalysisSignal(signal);
   const personalAnalysis = buildPlayerAnalysis(
     player,
     snapshot,
@@ -2104,7 +2156,16 @@ export const loadPlayerCacheAnalysis = async (
   // 主动补拉完整 participant；成功后立即回写同一批 gameId，后续分析和
   // 下一次打开页面都只需读取 PG。
   let relationBaseAnalysis = personalAnalysis;
-  if (snapshot.games.size > 0 && !snapshot.complete) {
+  const hydrationKey = `${player.puuid}|${modeKey}`;
+  const fingerprint = `${summary.matches}|${summary.completeMatches}|${summary.latestGameCreation}`;
+  const previousAttempt = hydrationAttempts.get(hydrationKey);
+  const recentGamesIncomplete = !hasParticipantRoster(collected.slice(0, HISTORY_PLAYER_MAX_GAMES));
+  const shouldHydrate = !previousAttempt || previousAttempt.fingerprint !== fingerprint ||
+    Date.now() - previousAttempt.attemptedAt >= HYDRATION_RETRY_MS;
+  if (snapshot.games.size > 0 && recentGamesIncomplete && shouldHydrate) {
+    checkAnalysisSignal(signal);
+    hydrationAttempts.set(hydrationKey, { fingerprint, attemptedAt: Date.now() });
+    if (hydrationAttempts.size > 100) hydrationAttempts.delete(hydrationAttempts.keys().next().value!);
     const hydrateStartedAt = Date.now();
     onProgress?.({
       stage: "full",
@@ -2130,6 +2191,7 @@ export const loadPlayerCacheAnalysis = async (
       0,
       HISTORY_PLAYER_MAX_GAMES,
     );
+    checkAnalysisSignal(signal);
     const fullGames = uniqueGames(
       fullResult?.games ?? [],
       modeKey,
@@ -2139,7 +2201,7 @@ export const loadPlayerCacheAnalysis = async (
     const merged = mergeHistoryGames(
       Array.from(snapshot.games.values()),
       Array.from(fullGames.values()),
-      HISTORY_CACHE_PAGE_SIZE,
+      Math.max(snapshot.games.size + fullGames.size, HISTORY_CACHE_PAGE_SIZE),
       { puuid: player.puuid, modeKey },
     );
     const mergedMap = new Map(merged.games.map((game) => [game.gameId, game]));
@@ -2154,8 +2216,9 @@ export const loadPlayerCacheAnalysis = async (
         summonerName: player.summonerName,
         modeKey,
         source,
-        games: merged.games,
+        games: Array.from(fullGames.values()),
       });
+      checkAnalysisSignal(signal);
       snapshot = {
         ...snapshot,
         games: mergedMap,
@@ -2208,13 +2271,16 @@ export const loadPlayerCacheAnalysis = async (
     });
   }
 
+  checkAnalysisSignal(signal);
   const finalAnalysis = await computePlayerRelations(
     player,
     snapshot,
     relationBaseAnalysis,
     onProgress,
+    signal,
   );
 
+  checkAnalysisSignal(signal);
   onProgress?.({
     stage: "done",
     completed: 1,

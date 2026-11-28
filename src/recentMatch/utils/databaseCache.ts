@@ -39,6 +39,23 @@ const historyAnalysisCache = new Map<
   CachedEntry<HistoryAnalysisSnapshot | null>
 >();
 
+// 写入后递增版本，防止旧查询完成时把失效数据重新放入缓存。
+let databaseCacheRevision = 0;
+export const getDatabaseCacheRevision = () => databaseCacheRevision;
+const databaseReadsInFlight = new Map<string, Promise<unknown>>();
+const shareDatabaseRead = <T>(key: string, read: () => Promise<T>): Promise<T> => {
+  const versionedKey = `${databaseCacheRevision}|${key}`;
+  const existing = databaseReadsInFlight.get(versionedKey);
+  if (existing) return existing as Promise<T>;
+  const request = read().finally(() => {
+    if (databaseReadsInFlight.get(versionedKey) === request) {
+      databaseReadsInFlight.delete(versionedKey);
+    }
+  });
+  databaseReadsInFlight.set(versionedKey, request);
+  return request;
+};
+
 // 下面 5 个 TTL 缓存已改用 createTtlCache 工厂：summoner / game detail /
 // session / champion detail 的"查表 → invoke → 写入"逻辑完全同构。summoner
 // 维度多了一个 summonerId ↔ puuid 互写，使用主 cache 的 set 副作用即可。
@@ -135,6 +152,7 @@ const playerSummaryCacheKey = (puuid: string, modeKey?: MatchModeKey | null) =>
  * refresh 按钮）时应调用，避免读到旧数据。
  */
 export const resetDatabaseCache = (reason?: string) => {
+  databaseCacheRevision += 1;
   const before = {
     summary: summaryCache.current !== null ? 1 : 0,
     player_summary: playerSummaryCache.size,
@@ -225,9 +243,13 @@ const normalizeCachedGames = (games: CachedGame[]): NormalizedHistoryGame[] =>
     })),
   }));
 
-export const getCachedHistory = async (
+export const getCachedHistory = (query: CachedHistoryQuery): Promise<NormalizedHistoryGame[]> =>
+  shareDatabaseRead(`getCachedHistory|${historyCacheKey(query)}`, () => getCachedHistoryRead(query));
+
+const getCachedHistoryRead = async (
   query: CachedHistoryQuery,
 ): Promise<NormalizedHistoryGame[]> => {
+  const revision = databaseCacheRevision;
   const cacheKey = historyCacheKey(query);
   const cached = historyCache.get(cacheKey);
   if (isFresh(cached, HISTORY_TTL_MS)) {
@@ -263,7 +285,7 @@ export const getCachedHistory = async (
       request: query,
     });
     const value = normalizeCachedGames(games || []);
-    historyCache.set(cacheKey, { value, fetchedAt: Date.now() });
+    if (revision === databaseCacheRevision) historyCache.set(cacheKey, { value, fetchedAt: Date.now() });
     logger.info({
       tag: "db.cache",
       message: "读取缓存历史完成",
@@ -279,7 +301,7 @@ export const getCachedHistory = async (
         duration_ms: Date.now() - startedAt,
       },
       durationMs: Date.now() - startedAt,
-    }, JSON.stringify(games ?? []));
+    });
     return value;
   } catch (error) {
     logger.warn({
@@ -375,6 +397,7 @@ export const cacheHistory = async (request: {
   }, JSON.stringify(payload));
   try {
     await invoke("cache_match_history", { request: payload });
+    databaseCacheRevision += 1;
     // 写入成功后清掉同 puuid 的 history / playerSummary 缓存，下次读取会
     // 重新走 invoke。summaryCache 是全局统计，不受影响。
     for (const key of Array.from(historyCache.keys())) {
@@ -383,7 +406,9 @@ export const cacheHistory = async (request: {
       }
     }
     teamHistoryCache.clear();
-    playerSummaryCache.delete(`${request.puuid}|${request.modeKey}`);
+    for (const key of playerSummaryCache.keys()) {
+      if (key.startsWith(`${request.puuid}|`)) playerSummaryCache.delete(key);
+    }
     for (const key of Array.from(historyAnalysisCache.keys())) {
       if (key.startsWith(`${request.puuid}|`)) {
         historyAnalysisCache.delete(key);
@@ -432,12 +457,16 @@ const historyAnalysisKey = (
  * 读取 Rust/PostgreSQL 生成的历史分析快照。快照失败时返回 null，调用方
  * 可以继续使用 recentAnalytics 的基础分析，不让数据库详情缺失阻塞页面。
  */
-export const getHistoryAnalysisSnapshot = async (
+export const getHistoryAnalysisSnapshot = (puuid: string, modeKey: MatchModeKey | undefined, windowSize: number, result: HistoryResultFilter = "all"): Promise<HistoryAnalysisSnapshot | null> =>
+  shareDatabaseRead(`getHistoryAnalysisSnapshot|${historyAnalysisKey(puuid, modeKey, Math.min(500, Math.max(1, Math.round(windowSize))), result)}`, () => getHistoryAnalysisSnapshotRead(puuid, modeKey, windowSize, result));
+
+const getHistoryAnalysisSnapshotRead = async (
   puuid: string,
   modeKey: MatchModeKey | undefined,
   windowSize: number,
   result: HistoryResultFilter = "all",
 ): Promise<HistoryAnalysisSnapshot | null> => {
+  const revision = databaseCacheRevision;
   const safeWindow = Math.min(500, Math.max(1, Math.round(windowSize)));
   const key = historyAnalysisKey(puuid, modeKey, safeWindow, result);
   const cached = historyAnalysisCache.get(key);
@@ -456,7 +485,7 @@ export const getHistoryAnalysisSnapshot = async (
         },
       },
     );
-    historyAnalysisCache.set(key, { value, fetchedAt: Date.now() });
+    if (revision === databaseCacheRevision) historyAnalysisCache.set(key, { value, fetchedAt: Date.now() });
     logger.info({
       tag: "db.cache",
       message: "历史分析快照读取完成",
@@ -484,7 +513,7 @@ export const getHistoryAnalysisSnapshot = async (
         error: String(error).slice(0, 500),
       },
     });
-    historyAnalysisCache.set(key, { value: null, fetchedAt: Date.now() });
+    if (revision === databaseCacheRevision) historyAnalysisCache.set(key, { value: null, fetchedAt: Date.now() });
     return null;
   }
 };
@@ -644,10 +673,14 @@ export const getDatabaseSummary = async (): Promise<DatabaseSummary> => {
   }
 };
 
-export const getCachedPlayerSummary = async (
+export const getCachedPlayerSummary = (puuid: string, modeKey?: MatchModeKey): Promise<CachedPlayerSummary> =>
+  shareDatabaseRead(`getCachedPlayerSummary|${playerSummaryCacheKey(puuid, modeKey)}`, () => getCachedPlayerSummaryRead(puuid, modeKey));
+
+const getCachedPlayerSummaryRead = async (
   puuid: string,
   modeKey?: MatchModeKey,
 ): Promise<CachedPlayerSummary> => {
+  const revision = databaseCacheRevision;
   const cacheKey = playerSummaryCacheKey(puuid, modeKey);
   const cached = playerSummaryCache.get(cacheKey);
   if (isFresh(cached, PLAYER_SUMMARY_TTL_MS)) {
@@ -687,7 +720,7 @@ export const getCachedPlayerSummary = async (
     const value = await invoke<CachedPlayerSummary>("get_cached_player_summary", {
       request: { puuid, modeKey: modeKey || null },
     });
-    playerSummaryCache.set(cacheKey, { value, fetchedAt: Date.now() });
+    if (revision === databaseCacheRevision) playerSummaryCache.set(cacheKey, { value, fetchedAt: Date.now() });
     logger.info({
       tag: "db.cache",
       message: "读取玩家汇总完成",
@@ -885,6 +918,8 @@ export const cacheGameDetail = async (
       },
     });
     // 写完清除 TTL —— 下次读会重新走 invoke 拿到最新 payload。
+    databaseCacheRevision += 1;
+    historyAnalysisCache.clear();
     dropGameDetailCacheEntry(gameId);
     logger.info({
       tag: "db.cache",

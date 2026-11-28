@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
   NAvatar,
   NButton,
@@ -15,6 +15,8 @@ import {
   getHistoryAnalysisSnapshot,
   getCachedPlayerSummary,
   getDatabaseStatus,
+  resetDatabaseCache,
+  getDatabaseCacheRevision,
 } from "@/recentMatch/utils/databaseCache";
 import {
   MATCH_MODES,
@@ -80,6 +82,9 @@ const analysisProgress = ref<PlayerAnalysisProgress | null>(null);
 const loading = ref(false);
 const errorMessage = ref("");
 let requestId = 0;
+let analysisController: AbortController | null = null;
+let snapshotTimer: ReturnType<typeof setTimeout> | undefined;
+const refreshing = ref(false);
 const databaseStatus = ref({
   available: false,
   message: "正在检查 PostgreSQL",
@@ -288,9 +293,7 @@ const synergyPositionSummary = (item: TeammateSynergyStats) => {
     : "暂无位置数据";
 };
 
-// 同一个 (puuid, mode) 触发的 loadAnalysis / loadDatabaseInfo 复用同一个 Promise，
-// 避免 onMounted + watch(puuid) + watch(mode) 几乎同时触发造成的 PG 重复请求。
-const analysisInFlight = new Map<string, Promise<PlayerRecentAnalysis>>();
+// 数据库汇总请求在组件内复用，分析任务通过 AbortController 停止后续阶段。
 const databaseInFlight = new Map<
   string,
   Promise<{
@@ -298,10 +301,8 @@ const databaseInFlight = new Map<
     playerSummary: CachedPlayerSummary;
   }>
 >();
-const analysisKey = (puuid: string, modeKey: MatchModeKey) =>
-  `${puuid}::${modeKey}`;
 const databaseKey = (puuid: string, modeKey: MatchModeKey) =>
-  `${puuid}::${modeKey}`;
+  `${getDatabaseCacheRevision()}::${puuid}::${modeKey}`;
 
 /**
  * 开黑关系趋势：取 size≥3 的 Top 5 主组，把每个组的 evidence 按 7
@@ -376,12 +377,19 @@ const partyTrendSpan = computed(() => {
   return Math.min(totalGames, 30);
 });
 
+// 共享纵轴比例，避免大量历史场次让柱子超出图表并遮挡其他卡片。
+const partyTrendScale = computed(() =>
+  180 / Math.max(10, ...partyTrendBuckets.value.map((bucket) => bucket.total)),
+);
+
 const formatBucketLabel = (timestamp: number) => {
   const date = new Date(timestamp);
   return `${date.getMonth() + 1}/${date.getDate()}`;
 };
 
 const loadSnapshot = async () => {
+  clearTimeout(snapshotTimer);
+  snapshotTimer = undefined;
   const currentRequest = ++snapshotRequestId;
   snapshotLoading.value = true;
   try {
@@ -400,7 +408,10 @@ const loadSnapshot = async () => {
 const loadAnalysis = () => {
   const player = props.player;
   const modeKey = selectedMode.value;
-  const key = analysisKey(player.puuid, modeKey);
+  analysisController?.abort();
+  const controller = new AbortController();
+  analysisController = controller;
+  ++snapshotRequestId;
   const currentRequest = ++requestId;
   loading.value = true;
   analysis.value = null;
@@ -414,34 +425,26 @@ const loadAnalysis = () => {
   };
   errorMessage.value = "";
 
-  let request = analysisInFlight.get(key);
-  if (!request) {
-    request = loadPlayerCacheAnalysis(player, modeKey, (progress) => {
-      if (currentRequest !== requestId) return;
-      analysisProgress.value = progress;
-      if (progress.analysis) {
-        analysis.value = progress.analysis;
-      }
-    });
-    analysisInFlight.set(key, request);
-    const cleanup = () => {
-      if (analysisInFlight.get(key) === request) {
-        analysisInFlight.delete(key);
-      }
-    };
-    // 用双分支 then 清理，避免对 rejected promise 产生额外未处理拒绝。
-    void request.then(cleanup, cleanup);
-  }
+  const initialRevision = getDatabaseCacheRevision();
+  const snapshotRequest = loadSnapshot();
+  const request = loadPlayerCacheAnalysis(player, modeKey, (progress) => {
+    if (currentRequest !== requestId || controller.signal.aborted) return;
+    analysisProgress.value = progress;
+    if (progress.analysis) analysis.value = progress.analysis;
+  }, controller.signal);
 
   return request
     .then(async (result) => {
       if (currentRequest === requestId) {
         analysis.value = result;
-        await loadSnapshot();
+        await snapshotRequest;
+        if (currentRequest === requestId && initialRevision !== getDatabaseCacheRevision()) {
+          await loadSnapshot();
+        }
       }
     })
     .catch((error) => {
-      if (currentRequest !== requestId) return;
+      if (currentRequest !== requestId || controller.signal.aborted) return;
       analysis.value = null;
       analysisProgress.value = null;
       errorMessage.value = `历史战绩分析失败：${String(error)}`;
@@ -479,7 +482,15 @@ const loadDatabaseInfo = () => {
 };
 
 const refresh = async () => {
-  await Promise.all([loadDatabaseInfo(), loadAnalysis(), loadSnapshot()]);
+  if (refreshing.value) return;
+  refreshing.value = true;
+  resetDatabaseCache("history-analysis-refresh");
+  try {
+    // 快照与全量分析并行，只有分析期间发生数据写入才重新读取快照。
+    await Promise.all([loadDatabaseInfo(), loadAnalysis()]);
+  } finally {
+    refreshing.value = false;
+  }
 };
 
 const historyQueryPlan =
@@ -492,12 +503,13 @@ watch(selectedMode, () => {
   }
 });
 
-watch(windowSize, () => {
-  void loadSnapshot();
-});
-
-watch(selectedResult, () => {
-  void loadSnapshot();
+watch([windowSize, selectedResult], () => {
+  ++snapshotRequestId;
+  clearTimeout(snapshotTimer);
+  snapshotTimer = setTimeout(() => {
+    snapshotTimer = undefined;
+    void loadSnapshot();
+  }, 200);
 });
 
 watch(
@@ -525,6 +537,14 @@ onMounted(() => {
   void loadDatabaseInfo();
   void loadAnalysis();
 });
+
+onBeforeUnmount(() => {
+  ++requestId;
+  ++databaseRequestId;
+  ++snapshotRequestId;
+  analysisController?.abort();
+  clearTimeout(snapshotTimer);
+});
 </script>
 
 <template>
@@ -540,7 +560,7 @@ onMounted(() => {
         <n-tag size="small" :type="databaseStatus.available ? 'success' : 'warning'" :bordered="false">
           {{ databaseStatus.available ? "PostgreSQL 已连接" : "实时数据模式" }}
         </n-tag>
-        <n-button size="small" secondary @click="refresh">刷新</n-button>
+        <n-button size="small" secondary :loading="refreshing" :disabled="loading" @click="refresh">刷新</n-button>
       </div>
     </div>
 
@@ -625,7 +645,7 @@ onMounted(() => {
       </div>
     </div>
 
-    <n-spin :show="loading">
+    <n-spin :show="loading && !analysis && !snapshot">
       <template #description>{{ analysisProgress?.message || "正在读取历史数据" }}</template>
 
       <div v-if="analysis || snapshot" class="analysis-content">
@@ -977,7 +997,7 @@ onMounted(() => {
               class="party-trend-legend-item"
             >
               <span class="party-trend-swatch" :style="{ background: PARTY_TREND_PALETTE[idx % PARTY_TREND_PALETTE.length] }"></span>
-              <text>{{ trend.label }}</text>
+              <span>{{ trend.label }}</span>
             </span>
           </div>
           <div class="party-trend-chart">
@@ -985,7 +1005,7 @@ onMounted(() => {
               v-for="(bucket, idx) in partyTrendBuckets"
               :key="idx"
               class="party-trend-bucket"
-              :style="{ height: `${bucket.total * 18 + 8}px` }"
+              :style="{ height: `${bucket.total * partyTrendScale}px` }"
               :title="bucket.label"
             >
               <div class="party-trend-stack">
@@ -994,7 +1014,7 @@ onMounted(() => {
                   :key="segIdx"
                   class="party-trend-segment"
                   :style="{
-                    height: `${seg.count * 18}px`,
+                    height: `${seg.count * partyTrendScale}px`,
                     background: PARTY_TREND_PALETTE[seg.groupIndex % PARTY_TREND_PALETTE.length],
                   }"
                   :title="`${seg.label} · ${seg.count} 场`"
@@ -1498,6 +1518,9 @@ onMounted(() => {
   align-items: flex-end;
   gap: 4px;
   height: 220px;
+  box-sizing: border-box;
+  overflow: hidden;
+  padding-top: 8px;
   padding-bottom: 22px;
   border-bottom: 1px solid #e5e7eb;
   border-left: 1px solid #e5e7eb;
@@ -1518,9 +1541,12 @@ onMounted(() => {
   display: flex;
   flex-direction: column-reverse;
   justify-content: flex-end;
+  height: 100%;
+  min-height: 0;
 }
 
 .party-trend-segment {
+  flex-shrink: 0;
   width: 100%;
   border-radius: 2px;
   transition: filter 0.12s ease;
