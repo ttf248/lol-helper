@@ -61,6 +61,42 @@ test('offline identity uses saved profile then most frequent participant without
   assert.deepEqual(calls,['missing','previous','missing','missing',undefined,'member']);
 });
 
+test('a late offline database check cannot replace a newer profile, and online misses keep their own error', async () => {
+  let beginCheck, finishCheck, checks = 0;
+  const checking = new Promise(resolve => { beginCheck = resolve; });
+  const health = new Promise(resolve => { finishCheck = resolve; });
+  const lcuStatus = { connected: false };
+  const cached = { puuid: 'teammate', currentId: 8, name: '历史队友' };
+  const load = createLoader({
+    '@/utils/lcuStatus': { lcuStatus },
+    '@/utils/localSumInfo': { isCurrentSummoner: () => false },
+    '@/utils/logger': { logger },
+    '@/recentMatch/utils/databaseCache': {
+      getDatabaseStatus() { checks++; beginCheck(); return health; },
+    },
+    './services': { baseMatch: {
+      gerSummonerInfo: async (_id, _name, puuid) => puuid === cached.puuid ? { summonerInfo: cached } : null,
+    } },
+  });
+  const { profileActions } = load('src/queryMatch/store/profile.ts');
+  const { createMatchState } = load('src/queryMatch/store/state.ts');
+  const state = { ...createMatchState(), ...profileActions, fetchAndProcessMatches: async () => true };
+  const first = state.init();
+  await checking;
+  await state.init({ puuid: cached.puuid });
+  finishCheck({ available: false });
+  await first;
+  assert.equal(state.sumInfo.info.puuid, cached.puuid);
+  assert.equal(state.offlineProfileIssue, null);
+  assert.equal(state.matchLoading, false);
+
+  lcuStatus.connected = true;
+  await state.init({ puuid: 'unknown' });
+  assert.match(state.matchError, /Riot ID/);
+  assert.equal(state.offlineProfileIssue, null);
+  assert.equal(checks, 1);
+});
+
 test('cached details isolate totals, badges and zero-id player perspectives; memory precedes PG', async () => {
   let reads = 0;
   const makeGame = gameId => ({

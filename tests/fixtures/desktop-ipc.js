@@ -17,9 +17,22 @@
     window.__qaCalls = [];
     window.__qaCreated = [];
     window.__qaHistory = [];
+    window.__qaProfileCache = new URLSearchParams(location.search).get('profileCache');
     window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() { } };
     window.__TAURI_INTERNALS__ = { metadata: { currentWindow: { label }, currentWebview: { windowLabel: label, label } }, transformCallback(fn) { callbacks.set(++n, fn); return n; }, unregisterCallback(id) { callbacks.delete(id); }, convertFileSrc(p) { return p; }, invoke: async (cmd, args = {}) => {
             window.__qaCalls.push(cmd);
+            if (cmd === 'reconnect_database') {
+                window.__qaProfileCache = null;
+                return;
+            }
+            if (cmd === 'database_status') {
+                const available = window.__qaProfileCache !== 'unavailable';
+                return { available, message: available ? 'PostgreSQL 已连接' : 'PostgreSQL 连接失败' };
+            }
+            if (window.__qaProfileCache && ['get_app_state', 'get_cached_summoner_fallback', 'get_cached_summoner_by_id', 'search_cached_summoners'].includes(cmd)) {
+                if (window.__qaProfileCache === 'unavailable') throw Error('PostgreSQL 连接失败');
+                return cmd === 'search_cached_summoners' ? [] : null;
+            }
             if (cmd === 'plugin:menu|new') {
                 window.__qaTrayItem = args.options.items.find(i => i.id === 'matchDetail');
                 return [1, 'menu'];
@@ -55,8 +68,6 @@
                 return { ...profile, puuid: 'p2', summonerId: 3, gameName: '替换账号' };
             if (cmd === 'get_cached_summoner_fallback')
                 return args.puuid === 'p7' ? teammate : profile;
-            if (cmd === 'database_status')
-                return { available: true, message: 'PostgreSQL 已连接' };
             if (cmd === 'database_summary')
                 return { totalMatches: 60, totalPlayers: 10, totalParticipants: 600, modes: [] };
             if (cmd === 'get_cached_player_summary')

@@ -244,6 +244,44 @@ with sync_playwright() as pw:
             "Reconnected with a different local account while teammate lookup was pending; teammate still selected",
             flush=True,
         )
+        for cache, title in (
+            ("empty", "暂无可显示的离线玩家档案"),
+            ("unavailable", "无法连接本地数据库"),
+        ):
+            boundary = context.new_page()
+            boundary.on("pageerror", lambda e: errors.append(str(e)))
+            boundary.add_init_script("localStorage.removeItem('sumInfo')")
+            boundary.goto(base + "/src/main/index.html?profileCache=" + cache)
+            result = boundary.locator(".n-result")
+            result.get_by_text(title, exact=True).wait_for()
+            assert "登录状态" not in result.inner_text()
+            if cache == "empty":
+                open_teammate = """() => window.__TAURI_INTERNALS__.invoke('plugin:event|emit', {
+                    event: 'navigate_summoner', payload: {puuid: 'p7', summonerId: 8}
+                })"""
+                boundary.evaluate(open_teammate)
+                result.get_by_text("本地没有这位玩家的档案", exact=True).wait_for()
+                boundary.get_by_role("button", name="返回本人").click()
+                result.get_by_text(title, exact=True).wait_for()
+                boundary.evaluate(open_teammate)
+                result.get_by_text("本地没有这位玩家的档案", exact=True).wait_for()
+                boundary.evaluate("window.__qaProfileCache = null")
+                expected_player = "历史队友"
+            else:
+                assert "重连数据库" in result.inner_text()
+                boundary.get_by_role("button", name="打开设置").click()
+                boundary.get_by_text("PostgreSQL 连接失败", exact=True).wait_for()
+                boundary.get_by_role("button", name="重连数据库").click()
+                boundary.get_by_text("PostgreSQL 已连接", exact=True).wait_for()
+                boundary.keyboard.press("Escape")
+                expected_player = "测试召唤师"
+            boundary.get_by_role("button", name="重新读取档案").click()
+            boundary.locator(".query-profile").get_by_text(expected_player, exact=True).wait_for()
+            boundary.locator(".match-history-list .n-list-item").first.wait_for()
+            calls = boundary.evaluate("window.__qaCalls")
+            assert "invoke_lcu" not in calls and "fetch_sgp_match_history" not in calls
+            boundary.close()
+        print("Offline empty cache, missing teammate and unavailable database recovered on retry", flush=True)
         assert not errors, errors[:4]
     except Exception:
         for p in context.pages:
