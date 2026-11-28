@@ -1,3 +1,5 @@
+import { Lru } from "@/utils/lru";
+import { uniqueIdentityMatch } from "@/recentMatch/utils/participantLookup";
 import { lcuStatus } from "@/utils/lcuStatus";
 import { querySummonerByPuuid, querySummonerInfo } from "@/lcu/aboutSummoner";
 import { Games, SimpleMatchDetailsTypes } from "@/lcu/types/queryMatchLcuTypes";
@@ -53,7 +55,7 @@ export interface ProcessedMatchHistory {
 // 记录上次写入 PG 的内容指纹。同 PUUID + modeKey 在两次同步之间 gameId
 // 列表未变化时跳过 cacheHistory 调用，省掉 IPC + UPSERT 往返。写入完成后
 // 只在源数据出现新 gameId 时才更新。
-const lastWriteFingerprint = new Map<string, string>();
+const lastWriteFingerprint = new Lru<string, string>(256);
 const cacheWriteInFlight = new Map<string, Promise<boolean>>();
 
 export type HistoryCacheSyncProgress = HistoryCacheSyncStatus;
@@ -61,7 +63,7 @@ export type HistoryCacheSyncProgress = HistoryCacheSyncStatus;
 export interface HistoryCacheSyncResult extends HistoryCacheSyncStatus {}
 
 export default class BaseMatch {
-    public summonerId = 0;
+    private readonly summonerIds = new Lru<string, number>(64);
     private syncRecentServerHistory = async (
         puuid: string,
         serverLimit: number,
@@ -147,7 +149,7 @@ export default class BaseMatch {
                         }
                         const retrySucceeded = await cacheHistory({
                             puuid,
-                            summonerId: this.summonerId,
+                            summonerId: this.summonerIds.get(puuid),
                             summonerName,
                             modeKey,
                             source,
@@ -163,7 +165,7 @@ export default class BaseMatch {
                 let write: Promise<boolean>;
                 write = cacheHistory({
                     puuid,
-                    summonerId: this.summonerId,
+                    summonerId: this.summonerIds.get(puuid),
                     summonerName,
                     modeKey,
                     source,
@@ -193,7 +195,7 @@ export default class BaseMatch {
         if (summonerInfo !== null) {
             // 查询其它玩家时也同步当前实例的目标 ID，避免把缓存归属写成
             // 上一次打开的本地玩家。
-            this.summonerId = summonerInfo.currentId;
+            this.summonerIds.set(summonerInfo.puuid, summonerInfo.currentId);
             return { summonerInfo };
         }
         return null;
@@ -639,11 +641,10 @@ export default class BaseMatch {
         match: NormalizedHistoryGame,
         targetPuuid?: string,
     ): SimpleMatchDetailsTypes | null => {
-        const participant = match.participants.find(
-            (item) =>
-                item.puuid === targetPuuid ||
-                (this.summonerId > 0 && item.summonerId === this.summonerId),
-        );
+        const participant = uniqueIdentityMatch(match.participants, {
+            puuid: targetPuuid,
+            summonerId: targetPuuid ? this.summonerIds.get(targetPuuid) : undefined,
+        });
         if (!participant) return null;
 
         const { kills, deaths, assists } = participant;

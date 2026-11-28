@@ -24,7 +24,7 @@ const identityRank = (
     return name && name === targetName ? 1 : 0;
 };
 
-const uniqueIdentityMatch = <T extends { puuid?: string; summonerId?: number; summonerName?: string }>(
+export const uniqueIdentityMatch = <T extends { puuid?: string; summonerId?: number; summonerName?: string }>(
     participants: T[],
     target: { puuid?: string; summonerId?: number; summonerName?: string },
 ): T | undefined => {

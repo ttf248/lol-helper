@@ -22,7 +22,10 @@ static HTTP: Lazy<reqwest::Client> = Lazy::new(|| {
 type Flight = Mutex<Option<(String, Instant)>>;
 static FLIGHTS: Lazy<Vec<Flight>> = Lazy::new(|| (0..32).map(|_| Mutex::new(None)).collect());
 static DOWNLOADS: Semaphore = Semaphore::const_new(3);
-static DISK: Mutex<()> = Mutex::const_new(());
+static DISK_BYTES: std::sync::Mutex<Option<u64>> = std::sync::Mutex::new(None);
+static CACHE_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+use std::sync::atomic::Ordering;
+
 static FAILURES: Mutex<(u32, Option<Instant>)> = Mutex::const_new((0, None));
 
 fn root() -> Option<PathBuf> {
@@ -112,6 +115,7 @@ async fn read_image(file: &Path) -> Option<Vec<u8>> {
 }
 
 async fn resolve(dir: &Path, path: &str, online: bool) -> Option<Vec<u8>> {
+    let epoch = CACHE_EPOCH.load(Ordering::Acquire);
     let (category, key) = path.trim_start_matches('/').split_once('/')?;
     let decoded = percent_decode_str(key).decode_utf8().ok()?;
     let (name, url) = source(category, &decoded)?;
@@ -156,28 +160,60 @@ async fn resolve(dir: &Path, path: &str, online: bool) -> Option<Vec<u8>> {
             return None;
         }
     };
-    let _disk = DISK.lock().await;
-    if fs::create_dir_all(dir).is_ok() {
-        let mut files = inventory(dir);
-        let mut size = files.iter().map(|f| f.1).sum::<u64>() + bytes.len() as u64;
-        if size > MAX_BYTES {
-            files.sort_by_key(|f| f.2);
-            for (old, len, _) in files {
-                if fs::remove_file(old).is_ok() {
-                    size -= len;
-                }
-                if size <= MAX_BYTES {
-                    break;
-                }
+    let dir = dir.to_owned();
+    tokio::task::spawn_blocking(move || {
+        let mut total = DISK_BYTES.lock().unwrap_or_else(|err| err.into_inner());
+        if epoch == CACHE_EPOCH.load(Ordering::Acquire)
+            && persist_image(&dir, &file, &bytes, &mut total).is_err()
+        {
+            *total = None;
+        }
+        bytes
+    })
+    .await
+    .ok()
+}
+
+fn persist_image(
+    dir: &Path,
+    file: &Path,
+    bytes: &[u8],
+    total: &mut Option<u64>,
+) -> std::io::Result<()> {
+    fs::create_dir_all(dir)?;
+    let used = total.get_or_insert_with(|| inventory(dir).iter().map(|entry| entry.1).sum());
+    let replaced = fs::metadata(file).map(|meta| meta.len()).unwrap_or(0);
+    let mut projected = used.saturating_sub(replaced) + bytes.len() as u64;
+    if projected > MAX_BYTES {
+        let mut entries = inventory(dir);
+        projected = entries
+            .iter()
+            .map(|entry| entry.1)
+            .sum::<u64>()
+            .saturating_sub(replaced)
+            + bytes.len() as u64;
+        entries.sort_by_key(|entry| entry.2);
+        for (old, size, _) in entries {
+            if projected <= MAX_BYTES {
+                break;
+            }
+            if old != file && fs::remove_file(old).is_ok() {
+                projected -= size;
             }
         }
-        let tmp = file.with_extension(format!("tmp.{}", std::process::id()));
-        if size <= MAX_BYTES && fs::write(&tmp, &bytes).is_ok() {
-            let _ = fs::rename(&tmp, &file);
-        }
-        let _ = fs::remove_file(&tmp);
     }
-    Some(bytes)
+    if projected > MAX_BYTES {
+        *total = None;
+        return Ok(());
+    }
+    let tmp = file.with_extension(format!("tmp.{}", std::process::id()));
+    let result = fs::write(&tmp, bytes).and_then(|()| fs::rename(&tmp, file));
+    if result.is_err() {
+        let _ = fs::remove_file(tmp);
+    }
+    result?;
+    *total = Some(projected);
+    Ok(())
 }
 
 pub async fn response(path: &str, online: bool) -> Response<Vec<u8>> {
@@ -198,19 +234,33 @@ pub async fn response(path: &str, online: bool) -> Response<Vec<u8>> {
 }
 #[tauri::command]
 pub async fn asset_cache_size() -> u64 {
-    root()
-        .map(|dir| inventory(&dir).iter().map(|f| f.1).sum())
-        .unwrap_or(0)
+    tokio::task::spawn_blocking(|| {
+        let mut total = DISK_BYTES.lock().unwrap_or_else(|err| err.into_inner());
+        *total.get_or_insert_with(|| {
+            root()
+                .map(|dir| inventory(&dir).iter().map(|f| f.1).sum())
+                .unwrap_or(0)
+        })
+    })
+    .await
+    .unwrap_or_default()
 }
 #[tauri::command]
 pub async fn clear_asset_cache() -> Result<(), String> {
-    let _disk = DISK.lock().await;
-    if let Some(dir) = root() {
-        for (file, _, _) in inventory(&dir) {
-            fs::remove_file(file).map_err(|e| e.to_string())?;
+    tokio::task::spawn_blocking(|| {
+        let mut total = DISK_BYTES.lock().unwrap_or_else(|err| err.into_inner());
+        CACHE_EPOCH.fetch_add(1, Ordering::AcqRel);
+        *total = None;
+        if let Some(dir) = root() {
+            for (file, _, _) in inventory(&dir) {
+                fs::remove_file(file).map_err(|e| e.to_string())?;
+            }
         }
-    }
-    Ok(())
+        *total = Some(0);
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 #[cfg(test)]
 mod tests {
@@ -236,6 +286,56 @@ mod tests {
             "image/svg+xml"
         );
         fs::remove_file(file).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
+    #[test]
+    fn disk_inventory_counts_existing_files_and_replacements() {
+        let dir = std::env::temp_dir().join(format!("frank-inventory-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let first = dir.join("first.png");
+        let second = dir.join("second.png");
+        fs::write(&first, [0; 8]).unwrap();
+        let mut total = None;
+        persist_image(&dir, &second, &[0; 12], &mut total).unwrap();
+        assert_eq!(total, Some(20));
+        persist_image(&dir, &first, &[0; 4], &mut total).unwrap();
+        assert_eq!(total, Some(16));
+        assert_eq!(inventory(&dir).len(), 2);
+        fs::remove_file(first).unwrap();
+        fs::remove_file(second).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
+    #[test]
+    #[ignore = "manual filesystem benchmark"]
+    fn large_directory_write_cost() {
+        let dir = std::env::temp_dir().join(format!(
+            "frank-image-bench-{}-{}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_micros()
+        ));
+        fs::create_dir(&dir).unwrap();
+        for i in 0..2000 {
+            fs::write(dir.join(i.to_string()), [0; 128]).unwrap();
+        }
+        let file = dir.join("updated.png");
+        for rescan in [true, false] {
+            let mut total = None;
+            let start = Instant::now();
+            for _ in 0..20 {
+                if rescan {
+                    total = None;
+                }
+                persist_image(&dir, &file, &[0; 128], &mut total).unwrap();
+            }
+            assert_eq!(total, Some(2001 * 128));
+            println!(
+                "files=2000 writes=20 rescan={rescan} elapsed_ms={}",
+                start.elapsed().as_millis()
+            );
+        }
+        for entry in fs::read_dir(&dir).unwrap() {
+            fs::remove_file(entry.unwrap().path()).unwrap();
+        }
         fs::remove_dir(dir).unwrap();
     }
     #[test]

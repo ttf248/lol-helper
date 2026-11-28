@@ -1,3 +1,4 @@
+import { Lru } from "@/utils/lru";
 import { RECENT_DEFAULT_GAME_COUNT, emptyModeration, hasParticipantRoster, sortGames, type NormalizedHistoryGame, type PlayerHistorySnapshot, uniqueGames } from "./analysisHistory";
 import { HistoryCoverageInfo, ModerationRecord, PlayerAnalysisProgress, PlayerModerationInfo, RecentSumInfo } from "@/recentMatch/utils/queryTypes";
 import { MatchModeKey, isModeQueue, modeForQueue } from "@/recentMatch/utils/matchMode";
@@ -13,7 +14,7 @@ import BlackList from "@/main/views/record/blackList";
 
 export const HISTORY_CONCURRENCY = 5;
 
-export const historyCache = new Map<string, Promise<PlayerHistorySnapshot>>();
+export const historyCache = new Lru<string, Promise<PlayerHistorySnapshot>>(64);
 
 export interface QueueHydrationResult {
   games: NormalizedHistoryGame[];
@@ -28,7 +29,7 @@ interface QueueHydrationEntry {
   request: Promise<QueueHydrationResult>;
 }
 
-export const queueHydration = new Map<string, QueueHydrationEntry>();
+export const queueHydration = new Lru<string, QueueHydrationEntry>(64);
 
 export const historyKey = (puuid: string, modeKey: MatchModeKey) =>
   `${puuid}:${modeKey}`;

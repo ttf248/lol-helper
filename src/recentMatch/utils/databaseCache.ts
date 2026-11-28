@@ -1,3 +1,4 @@
+import { Lru } from "@/utils/lru";
 import { invoke } from "@tauri-apps/api/core";
 import type { NormalizedHistoryGame } from "./analysisHistory";
 import type {
@@ -31,13 +32,13 @@ interface CachedEntry<T> {
 const summaryCache: { current: CachedEntry<DatabaseSummary> | null } = {
   current: null,
 };
-const playerSummaryCache = new Map<string, CachedEntry<CachedPlayerSummary>>();
-const historyCache = new Map<string, CachedEntry<NormalizedHistoryGame[]>>();
-const teamHistoryCache = new Map<string, CachedEntry<NormalizedHistoryGame[]>>();
-const historyAnalysisCache = new Map<
+const playerSummaryCache = new Lru<string, CachedEntry<CachedPlayerSummary>>(256);
+const historyCache = new Lru<string, CachedEntry<NormalizedHistoryGame[]>>(64);
+const teamHistoryCache = new Lru<string, CachedEntry<NormalizedHistoryGame[]>>(12);
+const historyAnalysisCache = new Lru<
   string,
   CachedEntry<HistoryAnalysisSnapshot | null>
->();
+>(24);
 
 // 写入后递增版本，防止旧查询完成时把失效数据重新放入缓存。
 let databaseCacheRevision = 0;
@@ -62,26 +63,26 @@ const shareDatabaseRead = <T>(key: string, read: () => Promise<T>): Promise<T> =
 const summonerByIdCache = createTtlCache<number, CachedSummonerRow>({
     ttlMs: SUMMONER_TTL_MS,
     op: "get_cached_summoner_by_id",
+    onFetched: value => summonerByPuuidCache.set(value.puuid, value),
     context: (summonerId) => ({ summoner_id: summonerId }),
     invoke: async (summonerId) => {
         const value = await invoke<CachedSummonerRow | null>(
             "get_cached_summoner_by_id",
             { summonerId },
         );
-        if (value) summonerByPuuidCache.set(value.puuid, value);
         return value;
     },
 });
 const summonerByPuuidCache = createTtlCache<string, CachedSummonerRow>({
     ttlMs: SUMMONER_TTL_MS,
     op: "get_cached_summoner_by_puuid",
+    onFetched: value => { if (value.summonerId > 0) summonerByIdCache.set(value.summonerId, value); },
     context: (puuid) => ({ puuid }),
     invoke: async (puuid) => {
         const value = await invoke<CachedSummonerRow | null>(
             "get_cached_summoner_by_puuid",
             { puuid },
         );
-        if (value) summonerByIdCache.set(value.summonerId, value);
         return value;
     },
 });
@@ -331,19 +332,22 @@ export const getCachedTeamHistory = async (
   const cacheKey = teamHistoryCacheKey(request);
   const cached = teamHistoryCache.get(cacheKey);
   if (isFresh(cached, HISTORY_TTL_MS)) return cached!.value;
-  try {
-    const games = await invoke<CachedGame[]>("get_cached_team_match_history", { request });
-    const value = normalizeCachedGames(games || []);
-    teamHistoryCache.set(cacheKey, { value, fetchedAt: Date.now() });
-    return value;
-  } catch (error) {
-    logger.warn({
-      tag: "db.cache",
-      message: "读取团队统一历史失败",
-      context: { players: puuids.length, mode_key: query.modeKey, error: String(error).slice(0, 200) },
-    });
-    return [];
-  }
+  const revision = databaseCacheRevision;
+  return shareDatabaseRead("team|" + cacheKey, async () => {
+    try {
+      const games = await invoke<CachedGame[]>("get_cached_team_match_history", { request });
+      const value = normalizeCachedGames(games || []);
+      if (revision === databaseCacheRevision) teamHistoryCache.set(cacheKey, { value, fetchedAt: Date.now() });
+      return value;
+    } catch (error) {
+      logger.warn({
+        tag: "db.cache",
+        message: "读取团队统一历史失败",
+        context: { players: puuids.length, mode_key: query.modeKey, error: String(error).slice(0, 200) },
+      });
+      return [];
+    }
+  });
 };
 
 /** 按"时间倒序 + 偏移"读取缓存中的某一页历史。 */

@@ -130,3 +130,24 @@ test('hydration preserves more than 500 cached games and writes only fetched gam
   assert.equal(result.actualGames, 501);
   assert.deepEqual(written.map(g => g.gameId), [501]);
 });
+
+test('an invalidated team query cannot replace the result of a newer shared read', async () => {
+  const calls = [];
+  const db = loadDatabase(async () => {
+    const job = deferred();
+    calls.push(job);
+    return job.promise;
+  });
+  const q = {puuids:['self','other1'],limit:20};
+  const old = db.getCachedTeamHistory(q);
+  db.resetDatabaseCache('account change');
+  const fresh = db.getCachedTeamHistory(q);
+  const shared = db.getCachedTeamHistory(q);
+  assert.equal(calls.length,2);
+  calls[1].resolve([game(2)]);
+  await Promise.all([fresh,shared]);
+  calls[0].resolve([game(1)]);
+  await old;
+  assert.equal((await db.getCachedTeamHistory(q))[0].gameId,2);
+  assert.equal(calls.length,2);
+});
