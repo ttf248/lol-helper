@@ -1,6 +1,7 @@
 import { lcuStatus } from "@/utils/lcuStatus";
 import { isCurrentSummoner } from "@/utils/localSumInfo";
 import { logger } from "@/utils/logger";
+import { getDatabaseStatus } from "@/recentMatch/utils/databaseCache";
 import type { MatchWorkspace, SummonerInitTarget } from "./state";
 import { createIdleHistoryCacheSync } from "./state";
 import { baseMatch } from "./services";
@@ -22,6 +23,7 @@ export const profileActions = {
 			this.matchLoading = true;
 			this.detailLoading = false;
 			this.matchError = null;
+			this.offlineProfileIssue = null;
 			this.matchSource = null;
 			this.matchSourceEndpoints = [];
 			this.matchLocalCacheUsed = false;
@@ -30,13 +32,30 @@ export const profileActions = {
 			this.participantsInfo = null;
 			try {
 				const sumResult = await baseMatch.gerSummonerInfo(summonerId, fallbackName, puuid);
+				const checkDatabase = sumResult === null && !lcuStatus.connected && queryRequestId === this.queryRequestId;
+				const database = checkDatabase ? await getDatabaseStatus() : null;
 				if (queryRequestId !== this.queryRequestId) {
 					return;
 				}
+				this.recentMatchList20 = [];
+				this.analysisData = null;
+				this.matchAvailableCount = 0;
+				this.matchTotalCount = null;
+				this.matchPageCount = 1;
 				if (sumResult === null) {
+					this.sumInfo = null;
+					this.summonerId = -1;
 					this.matchList = null;
-					this.matchError =
-						"无法读取该召唤师信息，请确认 Riot ID 正确且客户端仍处于登录状态。";
+					if (database && !lcuStatus.connected) {
+						const missingProfile = (puuid || summonerId || fallbackName) ? "player-not-cached" : "no-default-profile";
+						this.offlineProfileIssue = {
+							kind: database.available ? missingProfile : "database-unavailable",
+							target,
+							locSumId,
+						};
+					} else {
+						this.matchError = "无法读取该召唤师信息，请确认 Riot ID 正确且客户端仍处于登录状态。";
+					}
 					return;
 				}
 				if (target === undefined && locSumId === undefined) {
@@ -50,11 +69,6 @@ export const profileActions = {
 				this.summonerId = sumResult.summonerInfo.currentId;
 				const targetSummonerName = sumResult.summonerInfo.name;
 				this.matchList = [];
-				this.recentMatchList20 = [];
-				this.analysisData = null;
-				this.matchAvailableCount = 0;
-				this.matchTotalCount = null;
-				this.matchPageCount = 1;
 				await this.fetchAndProcessMatches(
 					this.sumInfo.info.puuid,
 					queryRequestId,

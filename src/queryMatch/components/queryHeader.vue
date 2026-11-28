@@ -388,7 +388,10 @@ const pageChange = (page: number) => {
         <span class="lcu-status-dot" :data-phase="lcuStatus.phase" aria-hidden="true"></span>
         {{ connectionBadge.label }}
       </n-tag>
-      <n-button v-if="matchStore.sumInfo && !isCurrentSummoner(matchStore.sumInfo.info.puuid)"
+      <n-button
+        v-if="matchStore.sumInfo
+          ? !isCurrentSummoner(matchStore.sumInfo.info.puuid)
+          : !matchStore.matchLoading && !matchStore.viewingSelf"
         @click="backSelf"
         size="small"
         secondary type="info">

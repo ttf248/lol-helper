@@ -8,6 +8,11 @@ import { HISTORY_COLD_START_PAGES } from "@/recentMatch/utils/historyConfig";
 import type { HistoryCacheSyncStatus } from "@/recentMatch/utils/queryTypes";
 
 export interface SummonerInitTarget { summonerId?: number; puuid?: string; fallbackName?: string; locSumId?: number; }
+export interface OfflineProfileIssue {
+    kind: "no-default-profile" | "player-not-cached" | "database-unavailable";
+    target?: number | SummonerInitTarget;
+    locSumId?: number;
+}
 export const createIdleHistoryCacheSync = (): HistoryCacheSyncStatus => ({
 	kind: "idle",
 	currentPage: 0,
@@ -39,6 +44,7 @@ export const createMatchState = () => {
 			matchLoading: true,
 			detailLoading: false,
 			matchError: null as string | null,
+			offlineProfileIssue: null as OfflineProfileIssue | null,
 			matchSource: null as MatchHistorySource | null,
 			matchSourceEndpoints: [] as MatchHistoryEndpoint[],
 			matchLocalCacheUsed: false,

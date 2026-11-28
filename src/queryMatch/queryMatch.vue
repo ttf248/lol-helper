@@ -45,6 +45,31 @@ import { listen } from "@tauri-apps/api/event";
 import { useWindowFocusRefresh } from "@/queryMatch/composables/useWindowFocusRefresh";
 
 const matchStore = useMatchStore();
+const offlineProfileMessages = {
+    "no-default-profile": {
+        status: "info",
+        title: "暂无可显示的离线玩家档案",
+        description: "可以搜索本地已缓存的玩家，或连接 League 客户端同步当前玩家的档案和战绩。",
+    },
+    "player-not-cached": {
+        status: "info",
+        title: "本地没有这位玩家的档案",
+        description: "可以搜索其他已缓存的玩家，或在 League 客户端连接后重新查询这位玩家。",
+    },
+    "database-unavailable": {
+        status: "warning",
+        title: "无法连接本地数据库",
+        description: "请在设置中检查 PostgreSQL 状态，点击「重连数据库」后重新读取档案。",
+    },
+} as const;
+const offlineProfileMessage = computed(() => {
+    const issue = matchStore.offlineProfileIssue;
+    return issue ? offlineProfileMessages[issue.kind] : null;
+});
+function retryOfflineProfile() {
+    const issue = matchStore.offlineProfileIssue;
+    if (issue) void matchStore.init(issue.target, issue.locSumId);
+}
 // 监听 mainWindow 焦点，重新获得焦点且超过 5 分钟节流窗口时自动
 // 触发一次完整 init()，避免长时间失焦后看到旧战绩。
 useWindowFocusRefresh();
@@ -222,7 +247,19 @@ const clearBlackMatch = () => {
                     size="small"
                     content-style="padding:0 0 0 12px"
                 >
+                    <div v-if="offlineProfileMessage" class="w-full h-full flex justify-center items-center">
+                        <n-result
+                            :status="offlineProfileMessage.status"
+                            :title="offlineProfileMessage.title"
+                            :description="offlineProfileMessage.description"
+                        >
+                            <template #footer>
+                                <n-button @click="retryOfflineProfile">重新读取档案</n-button>
+                            </template>
+                        </n-result>
+                    </div>
                     <n-tabs
+                        v-else
                         :value="matchStore.activeTab"
                         @update:value="matchStore.setActiveTab"
                         class="match-tabs"
