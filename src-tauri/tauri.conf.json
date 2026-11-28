@@ -26,6 +26,7 @@
 			},
 			{
 				"label": "background",
+				"create": false,
 				"title": "background",
 				"url": "src/background/index.html",
 				"width": 4,

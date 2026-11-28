@@ -56,6 +56,9 @@ pub async fn run() {
         })
         .setup(|app| {
             startup::startup_milestone("host-ready");
+            tauri::async_runtime::spawn(startup::start_background_after_render(
+                app.handle().clone(),
+            ));
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 // 首次数据请求会等待同一把锁，窗口可以在检查数据库时加载。
@@ -63,6 +66,28 @@ pub async fn run() {
             });
             tracing::info!(target = "observability", "Tauri 应用初始化完成");
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            let tauri::WindowEvent::CloseRequested { api, .. } = event else { return };
+            if window.label() != "mainWindow" || window.get_webview_window("background").is_some() {
+                return;
+            }
+
+            // Keep the event loop alive if the only window closes before the tray exists.
+            api.prevent_close();
+            let _ = window.hide();
+            let window = window.clone();
+            tauri::async_runtime::spawn(async move {
+                match startup::ensure_background(window.app_handle().clone()).await {
+                    Ok(()) => {
+                        let _ = window.destroy();
+                    }
+                    Err(error) => {
+                        tracing::error!(target: "startup", %error, "无法启动托盘后台");
+                        let _ = window.show();
+                    }
+                }
+            });
         })
         .invoke_handler(tauri::generate_handler![
             startup::startup_milestone,
