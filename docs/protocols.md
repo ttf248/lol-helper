@@ -226,11 +226,7 @@ Tauri IPC 不是英雄联盟协议，而是本项目桌面应用内部的前后�
 
 ### 4.2 PostgreSQL 协议
 
-项目使用本机 PostgreSQL 保存缓存数据：
-
-```text
-postgres://lol:helper@127.0.0.1/lol
-```
+项目使用 PostgreSQL 保存缓存数据。连接地址从当前用户的 `FRANK_DATABASE_URL` 或 `%APPDATA%/local-test-lab/db.json` 读取。已有开发机的迁移步骤见[架构说明](architecture.md#配置已有数据库)。
 
 缓存内容包括：
 
