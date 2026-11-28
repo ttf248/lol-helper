@@ -18,6 +18,10 @@ export const SENSITIVE_KEYS: ReadonlySet<string> = new Set([
   "set-cookie",
   "remoting-auth-token",
   "password",
+  "body",
+  "rawbody",
+  "raw_body",
+  "databaseurl",
   "riot",
   "secret",
   "auth_token",
@@ -66,6 +70,7 @@ const LONG_IDENTIFIER_PATTERN = /\b[A-Za-z0-9_-]{32,}\b/g;
 /** 对日志 message、URL 和错误文本做一次字符串级脱敏。 */
 export function redactText(value: string): string {
   let result = value
+    .replace(/(postgres(?:ql)?:\/\/)[^\s/@]+@/gi, "$1<redacted>@")
     .replace(BEARER_PATTERN, "Bearer <redacted>")
     .replace(BASIC_PATTERN, "Basic <redacted>")
     .replace(JWT_PATTERN, "<redacted-jwt>")
@@ -89,7 +94,7 @@ export function maskUrl(url?: string | null): string {
 export function maskPuuid(puuid?: string | null): string {
   if (!puuid) return "";
   if (puuid.startsWith("…")) return puuid;
-  if (puuid.length <= 8) return puuid;
+  if (puuid.length <= 8) return "<puuid>";
   return `…${puuid.slice(-8)}`;
 }
 
@@ -113,11 +118,11 @@ export function maskToken(_token?: string | null): string {
 }
 
 /**
- * 截断响应体：只保留前 100 字 + 总长度。
+ * 响应体仅保留总长度。
  * 整个 payload 经常含完整战绩 / 出招序列，落盘会显著放大日志。
  */
-export function maskBody(body: unknown): { len: number; preview: string } {
-  if (body == null) return { len: 0, preview: "" };
+export function maskBody(body: unknown): { len: number } {
+  if (body == null) return { len: 0 };
   let s: string;
   try {
     const serialized = typeof body === "string" ? body : JSON.stringify(body);
@@ -125,7 +130,7 @@ export function maskBody(body: unknown): { len: number; preview: string } {
   } catch {
     s = String(body);
   }
-  return { len: s.length, preview: redactText(s.slice(0, 100)) };
+  return { len: s.length };
 }
 
 /**

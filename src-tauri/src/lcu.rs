@@ -103,9 +103,10 @@ pub async fn fetch_sgp_match_history(
         .send()
         .await
         .map_err(|error| {
+            let error = error.without_url();
             tracing::warn!(
                 target: "lcu.sgp",
-                url = %url,
+                host = parsed_url.host_str(),
                 error = %error,
                 "SGP Rust HTTP 请求失败"
             );
@@ -123,7 +124,7 @@ pub async fn fetch_sgp_match_history(
 
     tracing::info!(
         target: "lcu.sgp",
-        url = %url,
+        host = parsed_url.host_str(),
         status,
         body_bytes = body.len(),
         "SGP Rust HTTP 响应完成"

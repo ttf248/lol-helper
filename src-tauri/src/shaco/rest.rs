@@ -31,7 +31,7 @@ impl RESTClient {
             request = request.json(&serde_json::from_str::<Value>(body).unwrap_or(Value::Null));
         }
         let response = request.send().await?.error_for_status()?;
-        tracing::debug!(target: "lcu.http", %method, %uri, status = response.status().as_u16(), duration_ms = started.elapsed().as_millis(), "LCU 请求完成");
+        tracing::debug!(target: "lcu.http", %method, status = response.status().as_u16(), duration_ms = started.elapsed().as_millis(), "LCU 请求完成");
         let bytes = response.bytes().await?;
         Ok(serde_json::from_slice(&bytes).unwrap_or(Value::Null))
     }

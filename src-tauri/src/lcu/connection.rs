@@ -236,7 +236,7 @@ impl From<reqwest::Error> for LcuCommandError {
         };
         Self {
             code,
-            message: error.to_string(),
+            message: error.without_url().to_string(),
             status,
             retriable: status.is_none() || status == Some(401),
         }

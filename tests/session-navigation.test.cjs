@@ -40,3 +40,11 @@ test('an offline or unready live identity check leaves the cached identity untou
     lcuStatus.connected=false;
     assert.equal(await querySummonerInfo(undefined,undefined,undefined,true),null);
 });
+
+test('logging strips credentials and response bodies before IPC', () => {
+    const { maskContext, redactText, maskBody } = createLoader()('src/utils/mask.ts');
+    const input = { body: 'private', nested: { token: 'session', puuid: 'short' } };
+    assert.deepEqual(maskContext(input), { body: '<redacted>', nested: {token:'<redacted>', puuid:'<puuid>'} });
+    assert.deepEqual(maskBody('private'), {len:7});
+    assert.equal(redactText('postgresql://user:pass@localhost/db'), 'postgresql://<redacted>@localhost/db');
+});
