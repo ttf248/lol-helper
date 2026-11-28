@@ -15,8 +15,8 @@ Vite / Node.js（仅开发环境）
 Tauri / local-test-lab.exe（Rust 宿主与后端）
         │  Tauri IPC：invoke / emit
         ▼
-Vue WebView 页面
-        │  HTTP / WebSocket
+Vue WebView 页面通过 IPC 调用 Rust
+        │  Rust 发起 HTTP / WebSocket
         ▼
 League Client（LCU 服务）
 ```
@@ -110,11 +110,16 @@ Vue 页面
 
 Rust 侧使用 `#[tauri::command]` 暴露命令，并在 `src-tauri/src/lib.rs` 的 `generate_handler!` 中注册。Rust 侧还可以通过 `emit`/`emit_to` 向指定 WebView 页面发送事件。
 
-查询战绩时，`src/queryMatch/components/queryHeader.vue` 先通过 LCU 的
-`GET /lol-summoner/v1/summoners?name=...` 查找同一客户端大区内的召唤师，再用返回的
-`summonerId` 和 `puuid` 查询段位、对局列表及对局详情。查询参数会使用 URL 编码，输入可以是
-Riot ID（`GameName#TagLine`）或客户端仍兼容的旧召唤师名。该流程不依赖公共 Riot API Key，
-只在本机 League Client 已登录且 LCU 可用时工作。
+主窗口首先按 PUUID 从 PostgreSQL 读取资料与战绩。搜索候选覆盖资料库和历史参赛玩家。登录期间可以按 Riot ID 调用 LCU 查询新玩家。单局详情与分析使用相同的本地缓存，当前查看的玩家决定阵营视角。
+
+### 连接、缓存和窗口生命周期
+
+- Rust 宿主管理唯一的 `LcuConnectionManager`。每个 REST 请求使用当前会话快照。进程 PID、端口、大区或凭证变化时，管理器替换连接、递增 `generation` 并切换 WebSocket 订阅。守护任务从 2 秒、3 秒退避到 5 秒，持续等候客户端启动。
+- WebView 初始化时先订阅 `lcu_connection_changed`，再读取 `get_lcu_status`。连接代数与时间戳共同约束状态更新。登录身份变化通过 `lcu_account_changed` 广播，SGP 凭证及区域路由随会话失效。键盘监听在宿主进程中只注册一次。
+- Windows 宿主沿用现有提权清单以读取客户端进程参数。若后续改用 League 的 lockfile，应先验证不同安装路径、分区与权限下的发现和重连行为，再评估降低权限。日志仅记凭证长度、请求状态与耗时。
+- PostgreSQL 连接串按 `FRANK_DATABASE_URL`、`%APPDATA%\local-test-lab\db.json` 的 `databaseUrl` 或 `url` 字段、本机默认连接的顺序选择。设置面板可查看状态、重新连接并管理图片缓存。启动时迁移到 v5，账号和设置存于 `app_state`，举报结果存于 `moderation_cache`。
+- 图片协议 `asset-cache://localhost` 由 Rust 处理。WebView2 使用对应的 HTTP 协议主机。本地文件位于 `%LOCALAPPDATA%\local-test-lab\asset-cache`。同一文件的写入串行化，缓存上限为 256 MiB。离线缺失的图标以内置 SVG 显示。
+- 主窗口与对局面板均可缩放。`recentMatchWindow` 可从托盘独立打开，也可接收 `replayGameId` 查看本地十人阵容。亮暗主题通过 `theme_changed` 即时同步至各窗口与 Naive UI。
 
 ## 6. 开发启动方式
 
