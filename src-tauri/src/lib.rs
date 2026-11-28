@@ -1,5 +1,6 @@
 mod lcu;
 mod database;
+mod asset_cache;
 mod lol_window_tracker;
 mod observability;
 mod shaco;
@@ -33,7 +34,6 @@ pub struct LocalTestState {
 
 #[tokio::main]
 pub async fn run() {
-    // 应用启动阶段先完成 PostgreSQL 连接和表结构检查，前端可通过 database_status 展示结果。
     // 同时初始化 tracing-subscriber，所有后续业务日志走 NDJSON 文件落地。
     observability::log::init_logger();
     tracing::info!(
@@ -41,19 +41,29 @@ pub async fn run() {
         exe_dir = ?std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.to_path_buf())),
         "日志系统初始化完成"
     );
-    let database = DatabaseState::initialize().await;
     tauri::Builder::default()
-        .manage(database)
+        .register_asynchronous_uri_scheme_protocol("asset-cache", |_ctx, req, responder| {
+            tauri::async_runtime::spawn(async move { responder.respond(asset_cache::response(req.uri().path(), req.uri().query() != Some("offline=1")).await); });
+        })
+        .manage(DatabaseState::configured())
+        .manage(Arc::new(lcu::connection::LcuConnectionManager::new()))
         .manage(LocalTestState {
             is_enabled: Arc::new(AtomicBool::new(false)), // 初始设为 false，等前端同步
             is_running: Arc::new(AtomicBool::new(false)), // 初始为未运行
             dock_side: Arc::new(Mutex::new("Right".to_string())),
         })
-        .setup(|_| {
+        .setup(|app| {
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                // 首次数据请求会等待同一把锁，窗口可以在检查数据库时加载。
+                let _ = handle.state::<DatabaseState>().ensure_schema().await;
+            });
             tracing::info!(target = "observability", "Tauri 应用初始化完成");
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            lcu::get_lcu_status,
+            lcu::reconnect_lcu,
             get_lol_region,
             start_listener,
             invoke_lcu,
@@ -68,6 +78,14 @@ pub async fn run() {
             sync_tracker_config,
             set_borderless_mode,
             check_borderless_mode,
+            database::get_app_state,
+            database::set_app_state,
+            database::get_cached_summoner_fallback,
+            database::reconnect_database,
+            database::get_cached_moderation,
+            database::cache_moderation,
+            asset_cache::asset_cache_size,
+            asset_cache::clear_asset_cache,
             database_status,
             cache_match_history,
             get_cached_match_history,

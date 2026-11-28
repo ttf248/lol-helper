@@ -13,6 +13,13 @@ edition = "2021"
 name = "local_test_lab_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+# The desktop entry point only delegates to the library. Its Windows UAC
+# manifest also applies to Cargo's otherwise empty binary test harness.
+[[bin]]
+name = "local-test-lab"
+path = "src/main.rs"
+test = false
+
 [build-dependencies]
 tauri-build = { version = "2.2.0", features = [] }
 
@@ -27,6 +34,8 @@ tauri-plugin-single-instance = "2.2.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sysinfo = "0.29.11"
+sha2 = "0.10"
+percent-encoding = "2"
 base64 = "0.21.0"
 native-tls = "0.2.11"
 futures-util = "0.3.25"

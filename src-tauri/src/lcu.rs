@@ -1,56 +1,62 @@
 mod global_key;
 mod listener;
+pub mod connection;
 mod matchlisthanle;
 
 use matchlisthanle::MatchListDetails;
 
 use crate::lcu::global_key::init_global_keyboard;
 use crate::shaco::ingame;
-use crate::shaco::rest::RESTClient;
-use crate::shaco::utils::process_info::get_auth_info;
+use connection::{LcuCommandError, LcuConnectionManager, LcuConnectionSnapshot};
+use std::sync::Arc;
 use configparser::ini::Ini;
-use listener::listen_client;
-use once_cell::sync::OnceCell;
+use once_cell::sync::Lazy;
 use serde_json::{from_value, Value};
 use std::fs;
 use std::path::Path;
 use std::time::Duration;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, State};
 
-// 定义全局的 REST 客户端
-static REST_CLIENT: OnceCell<RESTClient> = OnceCell::new();
-
-// 获取 REST_CLIENT 的函数
-fn get_client() -> Result<&'static RESTClient, Value> {
-    REST_CLIENT.get().ok_or(Value::Null)
-}
+type LcuState<'a> = State<'a, Arc<LcuConnectionManager>>;
 
 #[tauri::command]
-pub async fn invoke_lcu(method: &str, uri: &str, body: &str) -> Result<Value, Value> {
-    let client = get_client()?;
-    let result = if method == "get" {
-        client.get(uri).await
-    } else if method == "patch" {
-        let parsed = serde_json::from_str::<Value>(body).unwrap_or(Value::Null);
-        client.patch(uri, parsed).await
-    } else if method == "post" {
-        let parsed = serde_json::from_str::<Value>(body).unwrap_or(Value::Null);
-        client.post(uri, parsed).await
-    } else if method == "delete" {
-        client.delete(uri).await
-    } else {
-        tracing::warn!(
-            target: "lcu.cmd",
-            method = %method,
-            uri = %uri,
-            body_bytes = body.len(),
-            "LCU 命令桥收到未知方法"
-        );
-        return Ok(Value::Null);
+pub async fn invoke_lcu(app: AppHandle, manager: State<'_, Arc<LcuConnectionManager>>, method: &str, uri: &str, body: &str) -> Result<Value, LcuCommandError> {
+    let method = match method {
+        "get" => reqwest::Method::GET, "patch" => reqwest::Method::PATCH,
+        "post" => reqwest::Method::POST, "delete" => reqwest::Method::DELETE,
+        _ => return Err(LcuCommandError { code: "INVALID_METHOD", status: None, retriable: false, message: "未知请求方法".into() }),
     };
-    // 成功/失败日志由 RESTClient 的 lcu.http 输出覆盖；这里只兜底异常。
-    result.map_err(|_| Value::Null)
+    if !uri.starts_with('/') {
+        return Err(LcuCommandError { code: "HTTP_ERROR", status: None, retriable: false, message: "需要客户端相对路径".into() });
+    }
+    let (generation, client) = manager.current_session().await.ok_or_else(LcuCommandError::offline)?;
+    match client.request(method.clone(), uri, body).await {
+        Ok(value) => Ok(value),
+        Err(err) => {
+            let error = LcuCommandError::from(err);
+            if error.retriable {
+                manager.refresh_if_stale(&app, generation).await;
+                let (next, client) = manager.current_session().await.ok_or_else(LcuCommandError::offline)?;
+                if method == reqwest::Method::GET && next != generation {
+                    return client.request(method, uri, body).await.map_err(Into::into);
+                }
+            }
+            Err(error)
+        }
+    }
 }
+
+static SGP_CLIENT: Lazy<Result<reqwest::Client, String>> = Lazy::new(|| {
+    let cert = reqwest::Certificate::from_pem(include_bytes!("shaco/riotgames.pem"))
+        .map_err(|error| format!("failed to load Riot certificate: {error}"))?;
+    reqwest::ClientBuilder::new()
+        .no_proxy()
+        .add_root_certificate(cert)
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(20))
+        .build()
+        .map_err(|error| format!("failed to build SGP HTTP client: {error}"))
+});
 
 /// 通过 Rust 的 reqwest 直连 SGP 历史服务。
 ///
@@ -85,15 +91,7 @@ pub async fn fetch_sgp_match_history(
         return Err("SGP authorization header is invalid".to_string());
     }
 
-    let cert = reqwest::Certificate::from_pem(include_bytes!("shaco/riotgames.pem"))
-        .map_err(|error| format!("failed to load Riot certificate: {error}"))?;
-    let client = reqwest::ClientBuilder::new()
-        .no_proxy()
-        .add_root_certificate(cert)
-        .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(20))
-        .build()
-        .map_err(|error| format!("failed to build SGP HTTP client: {error}"))?;
+    let client = SGP_CLIENT.as_ref().map_err(Clone::clone)?;
 
     let response = client
         .get(url)
@@ -134,117 +132,29 @@ pub async fn fetch_sgp_match_history(
 }
 
 #[tauri::command]
-pub async fn get_match_list(uri: &str) -> Result<MatchListDetails, Value> {
-    let client = get_client()?;
-    let res = match client.get(uri).await {
-        Ok(res) => res,
-        Err(error) => {
-            tracing::warn!(
-                target: "lcu.cmd",
-                uri = %uri,
-                error = %error,
-                "获取对局列表失败"
-            );
-            return Err(Value::Null);
-        }
-    };
-    match from_value::<MatchListDetails>(res) {
-        Ok(match_list) => Ok(match_list),
-        Err(error) => {
-            tracing::warn!(
-                target: "lcu.cmd",
-                uri = %uri,
-                error = %error,
-                "对局列表响应反序列化失败"
-            );
-            Err(Value::Null)
-        }
-    }
+pub async fn get_match_list(app: AppHandle, manager: State<'_, Arc<LcuConnectionManager>>, uri: &str) -> Result<MatchListDetails, LcuCommandError> {
+    let value = invoke_lcu(app, manager, "get", uri, "").await?;
+    from_value(value).map_err(|e| LcuCommandError { code: "HTTP_ERROR", status: None, retriable: false, message: e.to_string() })
 }
-
 #[tauri::command]
-pub fn get_lol_region() -> Result<String, String> {
-    match get_auth_info() {
-        Ok(info) => {
-            tracing::info!(
-                target: "lcu.cmd",
-                region = %info.region,
-                "LCU 大区识别完成"
-            );
-            Ok(info.region)
-        }
-        Err(error) => {
-            tracing::warn!(
-                target: "lcu.cmd",
-                error = %error,
-                "LCU 大区识别失败"
-            );
-            Err("客户端未运行".to_string())
-        }
-    }
+pub async fn get_lol_region(manager: State<'_, Arc<LcuConnectionManager>>) -> Result<String, String> {
+    manager.snapshot().await.region.ok_or_else(|| "客户端未运行".into())
 }
-
 #[tauri::command]
-pub fn listen_for_client_start(app: AppHandle) {
-    tracing::info!(
-        target: "lcu.cmd",
-        timeout_secs = 180,
-        "开始监听 LCU 客户端启动"
-    );
-    tokio::spawn({
-        async move {
-            let start_time = std::time::Instant::now();
-            let timeout = std::time::Duration::from_secs(180);
-
-            loop {
-                match get_auth_info() {
-                    Ok(value) => {
-                        if let Ok(client) = RESTClient::new(value.token, value.port) {
-                            let _ = REST_CLIENT
-                                .set(client)
-                                .map_err(|_| "REST_CLIENT is already initialized".to_string());
-                            let _ = app.emit_to("background", "client_status", "ClientStarted");
-                            tracing::info!(
-                                target: "lcu.cmd",
-                                wait_ms = start_time.elapsed().as_millis() as u64,
-                                "LCU 客户端已连接，监听完成"
-                            );
-                            break;
-                        }
-                    }
-                    Err(error) => {
-                        tracing::trace!(
-                            target: "lcu.cmd",
-                            error = %error,
-                            "LCU 客户端尚未就绪"
-                        );
-                    }
-                }
-
-                if start_time.elapsed() > timeout {
-                    tracing::warn!(
-                        target: "lcu.cmd",
-                        timeout_secs = 180,
-                        "LCU 客户端启动等待超时"
-                    );
-                    break;
-                }
-
-                tokio::time::sleep(std::time::Duration::from_secs(3)).await;
-            }
-        }
-    });
+pub async fn get_lcu_status(manager: State<'_, Arc<LcuConnectionManager>>) -> Result<LcuConnectionSnapshot, String> {
+    Ok(manager.snapshot().await)
 }
-
 #[tauri::command]
-pub async fn start_listener(app: AppHandle) {
-    tracing::info!(
-        target: "lcu.cmd",
-        "启动 LCU 客户端状态 WebSocket 监听"
-    );
-    tokio::spawn(async move {
-        listen_client(app).await;
-    });
+pub async fn reconnect_lcu(app: AppHandle, manager: State<'_, Arc<LcuConnectionManager>>) -> Result<LcuConnectionSnapshot, String> {
+    Ok(manager.refresh_if_stale(&app, manager.snapshot().await.generation).await)
+}
+#[tauri::command]
+pub fn listen_for_client_start(app: AppHandle, manager: LcuState<'_>) {
+    manager.ensure_supervisor_running(app);
+}
+#[tauri::command]
+pub fn start_listener(app: AppHandle, manager: LcuState<'_>) {
+    manager.ensure_supervisor_running(app);
 }
 
 #[tauri::command]
@@ -311,12 +221,13 @@ pub async fn get_ingame_players(
 }
 
 #[tauri::command]
-pub async fn init_keyboard(app: AppHandle) {
+pub fn init_keyboard(app: AppHandle, manager: State<'_, Arc<LcuConnectionManager>>) {
+    if !manager.try_mark_keyboard_started() { return; }
     tracing::info!(
         target: "lcu.cmd",
         "初始化全局键盘监听"
     );
-    tokio::spawn(async move { init_global_keyboard(app) });
+    tauri::async_runtime::spawn_blocking(move || init_global_keyboard(app));
 }
 
 #[tauri::command]

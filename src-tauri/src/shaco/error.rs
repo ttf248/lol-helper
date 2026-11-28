@@ -5,12 +5,7 @@ use std::{error::Error, fmt, fmt::Display};
 pub(crate) enum ProcessInfoError {
     /// League client has not been started
     ProcessNotAvailable,
-    /// There has been an error getting the API port
-    PortNotFound,
-    /// There has been an error getting the API auth token
-    AuthTokenNotFound,
-    /// There has been an error getting the RSO platform ID
-    PlatformIdNotFound,
+
 }
 
 impl Error for ProcessInfoError {}
@@ -21,21 +16,6 @@ impl Display for ProcessInfoError {
             Self::ProcessNotAvailable => write!(
                 f,
                 "{:?}: Riot/League client process could not be found",
-                self
-            ),
-            Self::PortNotFound => write!(
-                f,
-                "{:?}: API port could not be parsed from process arguments",
-                self
-            ),
-            Self::AuthTokenNotFound => write!(
-                f,
-                "{:?}: API auth token could not be parsed from process arguments",
-                self
-            ),
-            Self::PlatformIdNotFound => write!(
-                f,
-                "{:?}: RSO platform ID could not be parsed from process arguments",
                 self
             ),
         }
@@ -91,8 +71,6 @@ impl Display for IngameClientError {
 /// Errors for the Websocket connection to the LCU API
 #[derive(Debug, Clone)]
 pub enum LcuWebsocketError {
-    /// The Lcu API can't be reached
-    LcuNotAvailable(String),
     /// There was an error preparing the authentication credentials for the connection
     AuthError,
     /// There was an error sending a un-/subscrive messaage to the API
@@ -106,7 +84,6 @@ impl Error for LcuWebsocketError {}
 impl Display for LcuWebsocketError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::LcuNotAvailable(s) => write!(f, "LCU API not available: {}", s),
             Self::AuthError => write!(f, "Authentication error"),
             Self::SendError => write!(f, "Error sending message"),
             Self::Disconnected(s) => write!(f, "Websocket disconnected: {}", s),

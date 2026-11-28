@@ -213,6 +213,7 @@ CREATE TABLE IF NOT EXISTS summoners (
 
 -- ── 对局内 10 人阵容快照（仅 PreEndOfGame 后落盘） ───────────────
 CREATE TABLE IF NOT EXISTS game_sessions (
+    phase TEXT NOT NULL DEFAULT 'EndOfGame',
     game_id BIGINT PRIMARY KEY,
     queue_id INTEGER NOT NULL,
     map_id INTEGER,
@@ -296,6 +297,57 @@ CREATE INDEX IF NOT EXISTS idx_summoners_summoner_name_trgm
 INSERT INTO schema_migrations(version)
 VALUES (4)
 ON CONFLICT(version) DO NOTHING;
+-- v5: 完全离线支撑迁移 ─────────────────────────────────────────────
+-- 1. 修复 game_sessions 缺失 phase 列（与 cache_game_session / 读取 SQL 对齐）
+ALTER TABLE game_sessions
+    ADD COLUMN IF NOT EXISTS phase TEXT NOT NULL DEFAULT 'EndOfGame';
+
+-- 2. 应用级元数据与默认离线账号持久化（摆脱对 localStorage 单点依赖）
+CREATE TABLE IF NOT EXISTS app_state (
+    key TEXT PRIMARY KEY,
+    value JSONB NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 3. 历史玩家搜索补齐：给 match_players 建 pg_trgm 索引，让 25 万+ 历史玩家全部可离线检索
+CREATE INDEX IF NOT EXISTS idx_match_players_summoner_name_trgm
+    ON match_players USING GIN (summoner_name gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_summoners_display_name_trgm
+    ON summoners USING GIN (display_name gin_trgm_ops);
+
+-- 4. 修复已有 matches.mode_key = 'unknown' 的脏数据（按 queue_id 回填）
+UPDATE matches
+SET mode_key = CASE
+    WHEN queue_id IN (400, 430, 490) THEN 'match'
+    WHEN queue_id IN (420, 440) THEN 'ranked'
+    WHEN queue_id = 450 THEN 'aram'
+    WHEN queue_id IN (2400, 2401) THEN 'hex-aram'
+    ELSE 'other'
+END
+WHERE mode_key = 'unknown' AND queue_id > 0;
+
+-- 5. 本地黑名单/举报记录缓存表（支持离线读取，联网时异步刷新）
+CREATE TABLE IF NOT EXISTS moderation_cache (
+    platform_id TEXT NOT NULL,
+    summoner_id BIGINT NOT NULL,
+    marked BOOLEAN NOT NULL DEFAULT FALSE,
+    report_count INTEGER NOT NULL DEFAULT 0,
+    blacklist_count INTEGER NOT NULL DEFAULT 0,
+    positive_count INTEGER NOT NULL DEFAULT 0,
+    records JSONB NOT NULL DEFAULT '[]'::jsonb,
+    fetched_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (platform_id, summoner_id)
+);
+
+-- 6. 玩家统计物化视图/辅助索引：加速离线分页、按模式筛选与玩家总览
+CREATE INDEX IF NOT EXISTS idx_participants_game_puuid
+    ON match_participants(game_id, puuid);
+CREATE INDEX IF NOT EXISTS idx_game_detail_participants_puuid_game
+    ON game_detail_participants(puuid, game_id DESC);
+
+INSERT INTO schema_migrations(version)
+VALUES (5)
+ON CONFLICT(version) DO NOTHING;
 "#;
 
 #[derive(Debug, Clone, Serialize)]
@@ -324,6 +376,8 @@ pub struct CachedParticipant {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CachedMatchGame {
+    #[serde(default)]
+    pub detail_available: bool,
     pub game_id: i64,
     pub game_creation: i64,
     pub queue_id: i32,
@@ -374,6 +428,7 @@ pub struct DatabaseSummary {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CachedPlayerSummaryQuery {
+    pub queue_id: Option<i32>,
     pub puuid: String,
     pub mode_key: Option<String>,
 }
@@ -448,6 +503,8 @@ pub struct HistoryMetricSummary {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryChampionStat {
+    pub gold_per_minute: Option<f64>,
+    pub damage_taken_per_minute: Option<f64>,
     pub champion_id: i32,
     pub games: i64,
     pub wins: i64,
@@ -494,6 +551,9 @@ pub struct HistoryAnalysisInsight {
     pub title: String,
     pub detail: String,
     pub metric: Option<String>,
+    pub unit: Option<String>,
+    pub champion_id: Option<i32>,
+    pub position_key: Option<String>,
     pub delta: Option<f64>,
 }
 
@@ -624,6 +684,8 @@ impl MetricAccumulator {
 
 #[derive(Debug, Clone, Default)]
 struct HistoryDimensionAccumulator {
+    gold: MetricAccumulator,
+    taken: MetricAccumulator,
     games: i64,
     wins: i64,
     kda: MetricAccumulator,
@@ -635,6 +697,8 @@ struct HistoryDimensionAccumulator {
 
 impl HistoryDimensionAccumulator {
     fn add(&mut self, win: bool, metrics: &HistoryGameMetrics) {
+        self.gold.add(metrics.gold_per_minute,win);
+        self.taken.add(metrics.damage_taken_per_minute,win);
         self.games += 1;
         self.wins += i64::from(win);
         self.kda.add(Some(metrics.kda), win);
@@ -648,6 +712,8 @@ impl HistoryDimensionAccumulator {
 
     fn finish_champion(&self, champion_id: i32) -> HistoryChampionStat {
         HistoryChampionStat {
+            gold_per_minute: self.gold.finish().average,
+            damage_taken_per_minute: self.taken.finish().average,
             champion_id,
             games: self.games,
             wins: self.wins,
@@ -788,6 +854,7 @@ pub struct SearchCachedSummonersQuery {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CachedSummonerSearchRow {
+    pub profile_source: String,
     pub puuid: String,
     pub summoner_id: i64,
     pub game_name: Option<String>,
@@ -1269,9 +1336,35 @@ fn team_rows(detail: &Value, sgp_detail: Option<&Value>) -> Vec<Value> {
         .collect()
 }
 
+fn mode_key_for_queue(queue: i32) -> &'static str {
+    match queue { 400|430|490 => "match", 420|440 => "ranked", 450 => "aram", 2400|2401 => "hex-aram", _ => "other" }
+}
+fn supports_position(mode: Option<&str>) -> bool { !matches!(mode, Some("aram" | "hex-aram")) }
+
+#[derive(Default)]
+struct Streak { first: Option<bool>, ended: bool, count: i64 }
+impl Streak {
+    fn record(&mut self, win: bool) {
+        self.ended |= *self.first.get_or_insert(win) != win;
+        if !self.ended { self.count += 1; }
+    }
+    fn label(&self) -> &'static str {
+        match self.first { Some(true) => "win", Some(false) => "loss", None => "none" }
+    }
+}
+
+fn configured_database_url() -> String {
+    std::env::var("FRANK_DATABASE_URL").ok().filter(|v| !v.trim().is_empty()).or_else(|| {
+        let path = std::path::PathBuf::from(std::env::var_os("APPDATA")?).join("local-test-lab/db.json");
+        let config: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+        config.get("databaseUrl").or_else(|| config.get("url"))?.as_str().map(str::to_owned)
+    }).unwrap_or_else(|| DATABASE_URL.into())
+}
+
 pub struct DatabaseState {
+    summary_cache: Mutex<Option<(std::time::Instant, DatabaseSummary)>>,
     /// 死号状态标：初始化失败时为 None，请求层短路返回错误。
-    pool: Option<Arc<Pool>>,
+    pool: RwLock<Option<Arc<Pool>>>,
     status: Arc<RwLock<DatabaseStatus>>,
     /// 建表失败时允许后续 IPC 请求自动重试，而不是永久处于不可用状态。
     schema_ready: Arc<AtomicBool>,
@@ -1279,114 +1372,35 @@ pub struct DatabaseState {
 }
 
 impl DatabaseState {
-    pub async fn initialize() -> Self {
-        let status = Arc::new(RwLock::new(DatabaseStatus {
-            available: false,
-            message: "正在连接 PostgreSQL".to_string(),
-            checked_at: now_unix(),
-        }));
-        let schema_ready = Arc::new(AtomicBool::new(false));
-        let schema_lock = Arc::new(Mutex::new(()));
-        let started = std::time::Instant::now();
-
-        // 解析 DATABASE_URL；死号配置立刻短路，不创建池。
-        let pg_config = match DATABASE_URL.parse::<tokio_postgres::Config>() {
-            Ok(config) => config,
+    pub fn configured() -> Self {
+        // Constructing the pool is local. The first schema check opens its connections.
+        let pool = configured_database_url()
+            .parse::<tokio_postgres::Config>()
+            .map_err(|error| format!("DATABASE_URL 解析失败: {error}"))
+            .and_then(|config| {
+                let manager = Manager::from_config(config, NoTls, ManagerConfig {
+                    recycling_method: RecyclingMethod::Fast,
+                });
+                Pool::builder(manager).max_size(16).build()
+                    .map_err(|error| format!("数据库连接池构建失败: {error}"))
+            });
+        let message = match &pool {
+            Ok(_) => "正在连接 PostgreSQL".to_owned(),
             Err(error) => {
-                tracing::error!(
-                    target: "db.cache",
-                    duration_ms = started.elapsed().as_millis() as u64,
-                    error = %error,
-                    "DATABASE_URL 解析失败"
-                );
-                let mut current = status.write().await;
-                current.message = format!("DATABASE_URL 解析失败: {error}");
-                current.checked_at = now_unix();
-                return Self {
-                    pool: None,
-                    status: status.clone(),
-                    schema_ready: schema_ready.clone(),
-                    schema_lock: schema_lock.clone(),
-                };
+                tracing::error!(target: "db.cache", error = %error, "初始化连接池失败");
+                error.clone()
             }
         };
-
-        let mgr_config = ManagerConfig {
-            recycling_method: RecyclingMethod::Fast,
-        };
-        let manager = Manager::from_config(pg_config, NoTls, mgr_config);
-        // 16 个连接足以应对单窗口内同时拉 10 名玩家历史的峰值。
-        // deadpool 内部 lazy-create，到上限后再 acquire 会等待空闲连接。
-        let pool = match Pool::builder(manager).max_size(16).build() {
-            Ok(pool) => Arc::new(pool),
-            Err(error) => {
-                tracing::error!(
-                    target: "db.cache",
-                    duration_ms = started.elapsed().as_millis() as u64,
-                    error = %error,
-                    "数据库连接池构建失败"
-                );
-                let mut current = status.write().await;
-                current.message = format!("数据库连接池构建失败: {error}");
-                current.checked_at = now_unix();
-                return Self {
-                    pool: None,
-                    status: status.clone(),
-                    schema_ready: schema_ready.clone(),
-                    schema_lock: schema_lock.clone(),
-                };
-            }
-        };
-
-        // 启动期跑一次 SCHEMA + 增量迁移，确保新库、删空后的库和旧版本库
-        // 都能得到同一套表结构。失败仍保留 pool，后续第一次业务请求会重试。
-        match tokio::time::timeout(
-            std::time::Duration::from_secs(15),
-            Self::apply_schema(&pool),
-        )
-        .await
-        {
-            Err(_) => {
-                tracing::warn!(
-                    target: "db.cache",
-                    timeout_secs = 15,
-                    duration_ms = started.elapsed().as_millis() as u64,
-                    "数据库连接超时"
-                );
-                let mut current = status.write().await;
-                current.message = "连接 PostgreSQL 超时（15 秒），后续请求将自动重试".to_string();
-                current.checked_at = now_unix();
-            }
-            Ok(Ok(())) => {
-                tracing::info!(
-                    target: "db.cache",
-                    duration_ms = started.elapsed().as_millis() as u64,
-                    "数据库连接池就绪，表结构已就绪"
-                );
-                schema_ready.store(true, Ordering::Release);
-                let mut current = status.write().await;
-                current.available = true;
-                current.message = "PostgreSQL 已连接，缓存表已就绪".to_string();
-                current.checked_at = now_unix();
-            }
-            Ok(Err(error)) => {
-                tracing::error!(
-                    target: "db.cache",
-                    duration_ms = started.elapsed().as_millis() as u64,
-                    error = %error,
-                    "数据库表结构初始化失败"
-                );
-                let mut current = status.write().await;
-                current.message = format!("数据库表结构初始化失败: {error}");
-                current.checked_at = now_unix();
-            }
-        }
-
         Self {
-            pool: Some(pool),
-            status,
-            schema_ready,
-            schema_lock,
+            summary_cache: Mutex::new(None),
+            pool: RwLock::new(pool.ok().map(Arc::new)),
+            status: Arc::new(RwLock::new(DatabaseStatus {
+                available: false,
+                message,
+                checked_at: now_unix(),
+            })),
+            schema_ready: Arc::new(AtomicBool::new(false)),
+            schema_lock: Arc::new(Mutex::new(())),
         }
     }
 
@@ -1408,7 +1422,7 @@ impl DatabaseState {
         Ok(())
     }
 
-    async fn ensure_schema(&self) -> Result<(), String> {
+    pub(crate) async fn ensure_schema(&self) -> Result<(), String> {
         if self.schema_ready.load(Ordering::Acquire) {
             return Ok(());
         }
@@ -1418,17 +1432,15 @@ impl DatabaseState {
             return Ok(());
         }
 
-        let pool = self
-            .pool
-            .as_ref()
+        let pool = self.pool.read().await.clone()
             .ok_or_else(|| "数据库连接池未初始化".to_string())?;
         let result = tokio::time::timeout(
             std::time::Duration::from_secs(15),
-            Self::apply_schema(pool),
+            Self::apply_schema(&pool),
         )
         .await
-        .map_err(|_| "数据库表结构初始化超时（15 秒）".to_string())?
-        .map_err(|error| format!("数据库表结构初始化失败: {error}"));
+        .map_err(|_| "数据库表结构初始化超时（15 秒）".to_string())
+        .and_then(|result| result.map_err(|error| format!("数据库表结构初始化失败: {error}")));
 
         match result {
             Ok(()) => {
@@ -1456,7 +1468,7 @@ impl DatabaseState {
         }
         let mut current = self.status.read().await.clone();
         if current.available {
-            if let Some(pool) = self.pool.as_ref() {
+            if let Some(pool) = self.pool.read().await.clone() {
                 match pool.get().await {
                     Ok(client) => {
                         if let Err(error) = client.query_one("SELECT 1", &[]).await {
@@ -1497,7 +1509,7 @@ impl DatabaseState {
     /// status 文本带回调用方，便于在 IPC 层还原错误。
     async fn require_client(&self) -> Result<deadpool_postgres::Object, String> {
         self.ensure_schema().await?;
-        let pool = self.pool.as_ref().ok_or_else(|| {
+        let pool = self.pool.read().await.clone().ok_or_else(|| {
             // 这里不在 async 上下文里，需要先读出 status 文本再返回。
             // try_read 在写入锁持有时立即失败（不阻塞）—— 这里我们只读
             // 已有的 message，不会与初始化路径产生竞态。
@@ -1678,6 +1690,7 @@ impl DatabaseState {
             .map_err(|error| error.to_string())?;
 
         transaction.commit().await.map_err(|error| error.to_string())?;
+        self.summary_cache.lock().await.take();
 
         tracing::info!(
             target: "db.cache",
@@ -1737,6 +1750,7 @@ impl DatabaseState {
                  SELECT selected_matches.game_id, selected_matches.game_creation,
                         selected_matches.queue_id, selected_matches.mode_key,
                         selected_matches.source,
+                        EXISTS(SELECT 1 FROM game_details d WHERE d.game_id = selected_matches.game_id) AS detail_available,
                         COALESCE(
                             jsonb_agg(
                                 jsonb_build_object(
@@ -1778,6 +1792,7 @@ impl DatabaseState {
                 let participants = serde_json::from_value(participants_value)
                     .map_err(|error| format!("缓存参与者解析失败: {error}"))?;
                 Ok(CachedMatchGame {
+                    detail_available: row.get("detail_available"),
                     game_id: row.get("game_id"),
                     game_creation: row.get("game_creation"),
                     queue_id: row.get("queue_id"),
@@ -1800,7 +1815,7 @@ impl DatabaseState {
                 offset,
                 count = games.len(),
                 duration_ms = started.elapsed().as_millis() as u64,
-                raw_body = %serde_json::to_string(games).unwrap_or_default(),
+
                 "读取缓存历史成功"
             ),
             Err(error) => tracing::warn!(
@@ -1857,6 +1872,7 @@ impl DatabaseState {
                  SELECT selected_matches.game_id, selected_matches.game_creation,
                         selected_matches.queue_id, selected_matches.mode_key,
                         selected_matches.source,
+                        EXISTS(SELECT 1 FROM game_details d WHERE d.game_id = selected_matches.game_id) AS detail_available,
                         COALESCE(
                             jsonb_agg(
                                 jsonb_build_object(
@@ -1889,6 +1905,7 @@ impl DatabaseState {
             .map(|row| {
                 let participants_value: Value = row.get("participants");
                 Ok(CachedMatchGame {
+                    detail_available: row.get("detail_available"),
                     game_id: row.get("game_id"),
                     game_creation: row.get("game_creation"),
                     queue_id: row.get("queue_id"),
@@ -1910,46 +1927,39 @@ impl DatabaseState {
             "读取全局汇总发起"
         );
         let client = self.require_client().await?;
-        let total_matches: i64 = client
-            .query_one("SELECT COUNT(*) FROM matches", &[])
-            .await
-            .map_err(|error| error.to_string())?
-            .get(0);
-        let total_participants: i64 = client
-            .query_one("SELECT COUNT(*) FROM match_participants", &[])
-            .await
-            .map_err(|error| error.to_string())?
-            .get(0);
-        let total_players: i64 = client
-            .query_one("SELECT COUNT(DISTINCT puuid) FROM match_participants", &[])
-            .await
-            .map_err(|error| error.to_string())?
-            .get(0);
+        let mut cache = self.summary_cache.lock().await;
+        if let Some((time,value)) = cache.as_ref() {
+            if time.elapsed().as_secs() < 15 { return Ok(value.clone()); }
+        }
         let rows = client
             .query(
-                "SELECT m.mode_key, COUNT(DISTINCT m.game_id),
-                        COUNT(p.puuid), MAX(m.game_creation)
-                 FROM matches m
-                 LEFT JOIN match_participants p ON p.game_id = m.game_id
-                 GROUP BY m.mode_key
-                 ORDER BY COUNT(DISTINCT m.game_id) DESC",
+                "SELECT modes.*, players.total
+                 FROM (SELECT COUNT(*) AS total FROM match_players) players
+                 LEFT JOIN (
+                     SELECT m.mode_key, COUNT(DISTINCT m.game_id) AS games,
+                            COUNT(p.puuid) AS participants, MAX(m.game_creation) AS latest
+                     FROM matches m LEFT JOIN match_participants p ON p.game_id = m.game_id
+                     GROUP BY m.mode_key
+                 ) modes ON TRUE
+                 ORDER BY modes.games DESC",
                 &[],
             )
             .await
             .map_err(|error| error.to_string())?;
+        let total_players = rows.first().map(|r| r.get(4)).unwrap_or(0);
         let modes: Vec<DatabaseModeSummary> = rows
             .into_iter()
-            .map(|row| DatabaseModeSummary {
-                mode_key: row.get(0),
+            .filter_map(|row| Some(DatabaseModeSummary {
+                mode_key: row.get::<_, Option<String>>(0)?,
                 matches: row.get(1),
                 participants: row.get(2),
                 latest_game_creation: row.get(3),
-            })
+            }))
             .collect();
 
         let result = DatabaseSummary {
-            total_matches,
-            total_participants,
+            total_matches: modes.iter().map(|m| m.matches).sum(),
+            total_participants: modes.iter().map(|m| m.participants).sum(),
             total_players,
             modes,
         };
@@ -1962,9 +1972,9 @@ impl DatabaseState {
             total_players = result.total_players,
             modes = result.modes.len(),
             duration_ms = started.elapsed().as_millis() as u64,
-            raw_body = %serde_json::to_string(&result).unwrap_or_default(),
             "读取全局汇总成功"
         );
+        *cache = Some((std::time::Instant::now(), result.clone()));
         Ok(result)
     }
 
@@ -1999,7 +2009,7 @@ impl DatabaseState {
                      JOIN match_participants target
                        ON target.game_id = m.game_id
                       AND target.puuid = $1
-                     WHERE (
+                     WHERE ($3::INTEGER IS NULL OR m.queue_id = $3) AND (
                             $2::TEXT IS NULL
                          OR m.mode_key = $2
                          OR ($2 = 'match' AND m.queue_id IN (400, 430, 490))
@@ -2011,6 +2021,7 @@ impl DatabaseState {
                  ), roster_counts AS (
                      SELECT game_id, COUNT(*) AS participant_count
                      FROM match_participants
+                     WHERE game_id IN (SELECT game_id FROM player_matches)
                      GROUP BY game_id
                  )
                  SELECT COUNT(*)::BIGINT,
@@ -2022,7 +2033,7 @@ impl DatabaseState {
                  FROM player_matches
                  LEFT JOIN roster_counts
                    ON roster_counts.game_id = player_matches.game_id",
-                &[&request.puuid, &request.mode_key],
+                &[&request.puuid, &request.mode_key, &request.queue_id],
             )
             .await
             .map_err(|error| error.to_string())?;
@@ -2033,7 +2044,7 @@ impl DatabaseState {
                  JOIN match_participants target
                    ON target.game_id = m.game_id
                   AND target.puuid = $1
-                 WHERE (
+                 WHERE ($3::INTEGER IS NULL OR m.queue_id = $3) AND (
                         $2::TEXT IS NULL
                      OR m.mode_key = $2
                      OR ($2 = 'match' AND m.queue_id IN (400, 430, 490))
@@ -2044,7 +2055,7 @@ impl DatabaseState {
                  )
                  GROUP BY m.source
                  ORDER BY COUNT(DISTINCT m.game_id) DESC, m.source",
-                &[&request.puuid, &request.mode_key],
+                &[&request.puuid, &request.mode_key, &request.queue_id],
             )
             .await
             .map_err(|error| error.to_string())?;
@@ -2075,7 +2086,6 @@ impl DatabaseState {
             wins = result.wins,
             sources = result.sources.len(),
             duration_ms = started.elapsed().as_millis() as u64,
-            raw_body = %serde_json::to_string(&result).unwrap_or_default(),
             "读取玩家汇总成功"
         );
         Ok(result)
@@ -2257,8 +2267,7 @@ impl DatabaseState {
         let mut team_objective_score = MetricAccumulator::default();
         let mut first_blood_rate = MetricAccumulator::default();
         let mut first_tower_rate = MetricAccumulator::default();
-        let mut streak_type = "none".to_string();
-        let mut streak_count = 0_i64;
+        let mut streak = Streak::default();
 
         for (index, game) in selected.iter().enumerate() {
             sources.insert(game.source.clone());
@@ -2292,16 +2301,11 @@ impl DatabaseState {
             } else if (10..20).contains(&index) && target_win {
                 previous_wins += 1;
             }
-            if index == 0 {
-                streak_type = if target_win { "win" } else { "loss" }.to_string();
-                streak_count = 1;
-            } else if (target_win && streak_type == "win") || (!target_win && streak_type == "loss") {
-                streak_count += 1;
-            }
+            streak.record(target_win);
 
             let duration_minutes = game
                 .game_duration
-                .filter(|duration| *duration > 0)
+                .filter(|duration| *duration >= 300)
                 .map(|duration| duration as f64 / 60.0);
             let detail_available = target_detail.is_some();
             if detail_available {
@@ -2397,11 +2401,13 @@ impl DatabaseState {
                 .entry(champion_id)
                 .or_default()
                 .add(target_win, &metrics);
-            by_position
+            if supports_position(request.mode_key.as_deref()) && !matches!(position.to_ascii_uppercase().as_str(), "" | "UNKNOWN" | "INVALID" | "APEX" | "NONE") {
+                by_position
                 .entry(position.clone())
                 .or_default()
                 .add(target_win, &metrics);
 
+            }
             trend.push(HistoryTrendPoint {
                 game_id: game.game_id,
                 game_creation: game.game_creation,
@@ -2514,11 +2520,13 @@ impl DatabaseState {
         ];
         for (metric, label, stat, threshold) in insight_metrics {
             if let Some(delta) = stat.delta.filter(|delta| *delta >= threshold) {
+                let unit = match metric { "damagePerMinute" => "伤害/分", "goldPerMinute" => "金币/分", "csPerMinute" => "补刀/分", "visionPerMinute" => "视野/分", _ => "%" };
                 insights.push(HistoryAnalysisInsight {
+                    unit: Some(unit.into()), champion_id: None, position_key: None,
                     kind: "difference".to_string(),
                     title: format!("胜局{label}明显更高"),
                     detail: format!(
-                        "胜局平均比败局高 {:.1}，建议优先复盘败局的前期资源和团战参与。",
+                        "胜局平均比败局高 {:.1} {unit}，建议优先复盘败局的前期资源和团战参与。",
                         delta
                     ),
                     metric: Some(metric.to_string()),
@@ -2532,9 +2540,10 @@ impl DatabaseState {
         {
             insights.push(HistoryAnalysisInsight {
                 kind: "champion".to_string(),
+                unit: None, champion_id: Some(champion.champion_id), position_key: None,
                 title: "存在低胜率英雄".to_string(),
                 detail: format!(
-                    "该英雄近 {} 场胜率 {:.1}%，建议结合具体败局确认是否是阵容或熟练度问题。",
+                    "近 {} 场胜率 {:.1}%，建议结合具体败局确认是否是阵容或熟练度问题。",
                     champion.games,
                     champion.win_rate.unwrap_or_default()
                 ),
@@ -2548,10 +2557,10 @@ impl DatabaseState {
         {
             insights.push(HistoryAnalysisInsight {
                 kind: "position".to_string(),
+                unit: None, champion_id: None, position_key: Some(position.position.clone()),
                 title: "某个位置表现偏弱".to_string(),
                 detail: format!(
-                    "{} 近 {} 场胜率 {:.1}%，可对照该位置的败局指标。",
-                    position.position,
+                    "近 {} 场胜率 {:.1}%，可对照该位置的败局指标。",
                     position.games,
                     position.win_rate.unwrap_or_default()
                 ),
@@ -2562,6 +2571,7 @@ impl DatabaseState {
         if insights.is_empty() && total_games > 0 {
             insights.push(HistoryAnalysisInsight {
                 kind: "quality".to_string(),
+                unit: None, champion_id: None, position_key: None,
                 title: "暂未发现明显短板".to_string(),
                 detail: if detail_games < total_games {
                     "当前详情覆盖不足，先展示基础胜率与 KDA；继续完成更多对局详情缓存后可获得更准确的复盘建议。".to_string()
@@ -2601,8 +2611,8 @@ impl DatabaseState {
             recent_games,
             previous_wins,
             previous_games,
-            streak_type,
-            streak_count,
+            streak_type: streak.label().into(),
+            streak_count: streak.count,
             trend,
             metrics: metric_summary,
             champions,
@@ -2655,6 +2665,7 @@ impl DatabaseState {
         let rows = client
             .query(
                 r#"
+                SELECT * FROM (SELECT DISTINCT ON (puuid) * FROM (
                 SELECT summoner.puuid,
                        summoner.summoner_id,
                        summoner.game_name,
@@ -2674,7 +2685,7 @@ impl DatabaseState {
                            ),
                            similarity(COALESCE(summoner.summoner_name, ''), $1),
                            similarity(COALESCE(summoner.display_name, ''),  $1)
-                       )::REAL AS sim
+                       )::REAL AS sim, 'summoner' AS profile_source, summoner.updated_at
                   FROM summoners AS summoner
                  WHERE (
                        $1 = ''
@@ -2697,8 +2708,15 @@ impl DatabaseState {
                    OR summoner.summoner_name     ILIKE '%' || $1 || '%'
                    OR summoner.display_name      ILIKE '%' || $1 || '%'
                    )
-                 ORDER BY sim DESC,
-                          summoner.updated_at DESC NULLS LAST
+                 UNION ALL
+                 SELECT p.puuid, COALESCE(s.summoner_id,p.summoner_id,0), s.game_name, s.tag_line,
+                        s.display_name, p.summoner_name, s.summoner_level, s.profile_icon_id,
+                        similarity(p.summoner_name,$1), CASE WHEN s.puuid IS NULL THEN 'match_player' ELSE 'summoner' END,
+                        p.updated_at
+                 FROM match_players p LEFT JOIN summoners s USING (puuid)
+                 WHERE ($1 = '' OR p.summoner_name % $1 OR p.summoner_name ILIKE '%' || $1 || '%')
+                 ) hits ORDER BY puuid, profile_source DESC, sim DESC
+                 ) unique_hits ORDER BY sim DESC, updated_at DESC NULLS LAST, puuid
                  LIMIT $2
                 "#,
                 &[&query, &limit],
@@ -2718,6 +2736,7 @@ impl DatabaseState {
                 summoner_level: row.try_get("summoner_level").ok().flatten(),
                 profile_icon_id: row.try_get("profile_icon_id").ok().flatten(),
                 similarity: row.get("sim"),
+                profile_source: row.get("profile_source"),
             })
             .collect();
 
@@ -2827,6 +2846,7 @@ impl DatabaseState {
             .map_err(|error| error.to_string())?;
 
         transaction.commit().await.map_err(|error| error.to_string())?;
+        self.summary_cache.lock().await.take();
         tracing::info!(
             target: "db.cache",
             op = "cache_summoners",
@@ -2904,7 +2924,6 @@ impl DatabaseState {
                 found = true,
                 updated_at = row.updated_at,
                 duration_ms = started.elapsed().as_millis() as u64,
-                raw_body = %serde_json::to_string(row).unwrap_or_default(),
                 "读取召唤师缓存命中"
             ),
             None => tracing::info!(
@@ -2963,7 +2982,6 @@ impl DatabaseState {
                 puuid = %row.puuid,
                 updated_at = row.updated_at,
                 duration_ms = started.elapsed().as_millis() as u64,
-                raw_body = %serde_json::to_string(row).unwrap_or_default(),
                 "读取召唤师缓存命中"
             ),
             None => tracing::info!(
@@ -3088,8 +3106,9 @@ impl DatabaseState {
                 INSERT INTO matches(
                     game_id, queue_id, mode_key, game_creation, source, fetched_at
                 )
-                VALUES($1, $2, 'unknown', $3, $4, NOW())
+                VALUES($1, $2, $5, $3, $4, NOW())
                 ON CONFLICT(game_id) DO UPDATE SET
+                    mode_key = CASE WHEN matches.mode_key = 'unknown' OR matches.queue_id = 0 THEN EXCLUDED.mode_key ELSE matches.mode_key END,
                     queue_id = CASE
                         WHEN matches.queue_id = 0 THEN EXCLUDED.queue_id
                         ELSE matches.queue_id
@@ -3109,6 +3128,7 @@ impl DatabaseState {
                     &queue_id,
                     &game_creation_value,
                     &source_label,
+                    &mode_key_for_queue(queue_id),
                 ],
             )
             .await
@@ -3321,6 +3341,7 @@ impl DatabaseState {
         }
 
         transaction.commit().await.map_err(|error| error.to_string())?;
+        self.summary_cache.lock().await.take();
 
         tracing::info!(
             target: "db.cache",
@@ -3384,9 +3405,6 @@ impl DatabaseState {
         };
         match &result {
             Some(detail) => {
-                let payload_size = serde_json::to_string(&detail.raw_payload)
-                    .map(|s| s.len())
-                    .unwrap_or_default();
                 tracing::info!(
                     target: "db.cache",
                     op = "cached_game_detail",
@@ -3395,7 +3413,6 @@ impl DatabaseState {
                     found = true,
                     source = %detail.source,
                     has_sgp = detail.raw_payload_sgp.is_some(),
-                    payload_bytes = payload_size as i64,
                     fetched_at = detail.fetched_at,
                     duration_ms = started.elapsed().as_millis() as u64,
                     "读取对局详情缓存命中"
@@ -3518,6 +3535,7 @@ impl DatabaseState {
         }
 
         transaction.commit().await.map_err(|error| error.to_string())?;
+        self.summary_cache.lock().await.take();
 
         tracing::info!(
             target: "db.cache",
@@ -3703,16 +3721,13 @@ impl DatabaseState {
         };
         match &result {
             Some(detail) => {
-                let payload_bytes = serde_json::to_string(&detail.payload)
-                    .map(|s| s.len())
-                    .unwrap_or_default();
                 tracing::info!(
                     target: "db.cache",
                     op = "cached_champion_detail",
                     purpose = "读取 PostgreSQL 英雄详情缓存",
                     champion_id,
                     found = true,
-                    payload_bytes = payload_bytes as i64,
+                    fetched_at = detail.fetched_at,
                     duration_ms = started.elapsed().as_millis() as u64,
                     "读取英雄详情缓存完成"
                 );
@@ -3896,4 +3911,80 @@ pub async fn search_cached_summoners(
     request: SearchCachedSummonersQuery,
 ) -> Result<Vec<CachedSummonerSearchRow>, String> {
     state.search_cached_summoners(request).await
+}
+
+#[tauri::command]
+pub async fn get_app_state(state: tauri::State<'_, DatabaseState>, key: String) -> Result<Option<Value>, String> {
+    Ok(state.require_client().await?.query_opt("SELECT value FROM app_state WHERE key=$1", &[&key]).await.map_err(|e|e.to_string())?.map(|r|r.get(0)))
+}
+#[tauri::command]
+pub async fn set_app_state(state: tauri::State<'_, DatabaseState>, key: String, value: Value) -> Result<(), String> {
+    state.require_client().await?.execute("INSERT INTO app_state(key,value) VALUES ($1,$2) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value, updated_at=NOW()", &[&key,&value]).await.map_err(|e|e.to_string())?;
+    Ok(())
+}
+#[tauri::command]
+pub async fn get_cached_summoner_fallback(state: tauri::State<'_, DatabaseState>, puuid: Option<String>, summoner_id: Option<i64>) -> Result<Option<CachedSummonerRow>, String> {
+    let db = state.require_client().await?;
+    let id = match puuid {
+        Some(id) => id,
+        None if summoner_id.is_some() => match db.query_opt(
+            "SELECT puuid FROM (SELECT puuid,0 AS priority,game_id FROM game_detail_participants WHERE summoner_id=$1 AND puuid IS NOT NULL UNION ALL SELECT puuid,1,0 FROM match_players WHERE summoner_id=$1) identified ORDER BY priority, game_id DESC LIMIT 1",
+            &[&summoner_id]
+        ).await.map_err(|e|e.to_string())? {Some(row) => row.get(0), None => return Ok(None)},
+        None => match db.query_opt("SELECT puuid FROM match_participants GROUP BY puuid ORDER BY COUNT(*) DESC, puuid LIMIT 1",&[]).await.map_err(|e|e.to_string())? {
+            Some(row) => row.get(0), None => return Ok(None),
+        },
+    };
+    drop(db);
+    if let Some(row) = state.get_cached_summoner_by_puuid(id.clone()).await? { return Ok(Some(row)); }
+    let db = state.require_client().await?;
+    let row = db.query_opt("SELECT puuid, COALESCE(summoner_id,0) AS summoner_id, game_name, tag_line, summoner_name, profile_icon_id, 0::BIGINT AS updated_at_epoch FROM (
+        (SELECT puuid,summoner_id,game_name,tag_line,summoner_name,profile_icon_id,0 AS priority FROM game_detail_participants WHERE puuid=$1 ORDER BY game_id DESC LIMIT 1)
+        UNION ALL SELECT puuid,summoner_id,NULL,NULL,summoner_name,NULL,1 FROM match_players WHERE puuid=$1
+    ) profiles ORDER BY priority LIMIT 1", &[&id]).await.map_err(|e|e.to_string())?;
+    row.as_ref().map(DatabaseState::parse_cached_summoner).transpose()
+}
+#[tauri::command]
+pub async fn reconnect_database(state: tauri::State<'_, DatabaseState>) -> Result<DatabaseStatus,String> {
+    let _guard = state.schema_lock.lock().await;
+    let fresh = DatabaseState::configured();
+    let _ = fresh.ensure_schema().await;
+    let status = fresh.status.read().await.clone();
+    if status.available {
+        *state.pool.write().await = fresh.pool.into_inner();
+        state.schema_ready.store(true, Ordering::Release);
+        state.summary_cache.lock().await.take();
+    }
+    *state.status.write().await = status.clone();
+    Ok(status)
+}
+#[tauri::command]
+pub async fn get_cached_moderation(state: tauri::State<'_, DatabaseState>, platform_id: String, summoner_ids: Vec<i64>) -> Result<Vec<Value>, String> {
+    let rows = state.require_client().await?.query("SELECT jsonb_build_object('summonerId',summoner_id,'available',true,'marked',marked,'reportCount',report_count,'blacklistCount',blacklist_count,'positiveCount',positive_count,'records',records) FROM moderation_cache WHERE platform_id=$1 AND summoner_id=ANY($2)", &[&platform_id,&summoner_ids]).await.map_err(|e|e.to_string())?;
+    Ok(rows.iter().map(|r|r.get(0)).collect())
+}
+#[tauri::command]
+pub async fn cache_moderation(state: tauri::State<'_, DatabaseState>, platform_id: String, rows: Value) -> Result<(), String> {
+    state.require_client().await?.execute(r#"INSERT INTO moderation_cache(platform_id,summoner_id,marked,report_count,blacklist_count,positive_count,records)
+        SELECT $1,"summonerId",marked,"reportCount","blacklistCount","positiveCount",records FROM jsonb_to_recordset($2) AS r("summonerId" BIGINT,marked BOOL,"reportCount" INT,"blacklistCount" INT,"positiveCount" INT,records JSONB)
+        ON CONFLICT(platform_id,summoner_id) DO UPDATE SET marked=EXCLUDED.marked,report_count=EXCLUDED.report_count,blacklist_count=EXCLUDED.blacklist_count,positive_count=EXCLUDED.positive_count,records=EXCLUDED.records,fetched_at=NOW()"#, &[&platform_id,&rows]).await.map_err(|e|e.to_string())?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test] fn streak_stops_at_first_result_flip() {
+        for (games,count,label) in [(vec![],0,"none"),(vec![true,true,false,true,true],2,"win"),(vec![false,true,true],1,"loss")] {
+            let mut streak = Streak::default();
+            for win in games { streak.record(win); }
+            assert_eq!((streak.count,streak.label()),(count,label));
+        }
+    }
+    #[test] fn mode_key_inferred_from_queue_id() {
+        assert_eq!([2400,420,450].map(mode_key_for_queue),["hex-aram","ranked","aram"]);
+    }
+    #[test] fn aram_skips_position_insights() {
+        assert!(!supports_position(Some("aram"))); assert!(!supports_position(Some("hex-aram"))); assert!(supports_position(Some("ranked")));
+    }
 }

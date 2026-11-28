@@ -1,6 +1,6 @@
 use crate::shaco::error::ProcessInfoError;
 use base64::{engine::general_purpose, Engine};
-use sysinfo::{ProcessExt, System, SystemExt};
+use sysinfo::{PidExt, ProcessExt, ProcessRefreshKind, RefreshKind, System, SystemExt};
 
 #[cfg(target_os = "windows")]
 const TARGET_PROCESS: &str = "LeagueClientUx.exe";
@@ -9,80 +9,40 @@ const TARGET_PROCESS: &str = "LeagueClientUx.exe";
 // #[cfg(target_os = "macos")]
 // const TARGET_PROCESS: &str = "LeagueClientUx";
 
+#[derive(Clone)]
 pub struct AuthResponse {
+    pub pid: u32,
     pub token: String,
     pub port: String,
     pub region: String, // 即 rso_platform_id
 }
 
 pub(crate) fn get_auth_info() -> Result<AuthResponse, ProcessInfoError> {
-    let mut sys = System::new_all();
-
-    sys.refresh_processes();
-
-    let args = sys
-        .processes()
+    let sys =
+        System::new_with_specifics(RefreshKind::new().with_processes(ProcessRefreshKind::new()));
+    sys.processes()
         .values()
-        .find(|p| p.name() == TARGET_PROCESS)
-        .map(|p| p.cmd())
-        .ok_or_else(|| {
-            tracing::warn!(
-                target = "lcu.auth",
-                "LeagueClientUx.exe 进程未找到"
-            );
-            ProcessInfoError::ProcessNotAvailable
-        })?;
-
-    let port = args
-        .iter()
-        .find(|arg| arg.starts_with("--app-port="))
-        .map(|arg| arg.strip_prefix("--app-port=").unwrap().to_string())
-        .ok_or_else(|| {
-            tracing::warn!(
-                target = "lcu.auth",
-                "LeagueClientUx.exe 启动参数缺少 --app-port"
-            );
-            ProcessInfoError::PortNotFound
-        })?;
-    let auth_token = args
-        .iter()
-        .find(|arg| arg.starts_with("--remoting-auth-token="))
-        .map(|arg| {
-            arg.strip_prefix("--remoting-auth-token=")
-                .unwrap()
-                .to_string()
+        .filter(|p| p.name() == TARGET_PROCESS)
+        .filter_map(|p| {
+            let arg = |prefix: &str| {
+                p.cmd()
+                    .iter()
+                    .find_map(|a| a.strip_prefix(prefix))
+                    .filter(|s| !s.is_empty())
+            };
+            let port = arg("--app-port=")?.parse::<u16>().ok()?;
+            let token = arg("--remoting-auth-token=")?;
+            Some((
+                p.start_time(),
+                AuthResponse {
+                    pid: p.pid().as_u32(),
+                    port: port.to_string(),
+                    token: general_purpose::STANDARD.encode(format!("riot:{token}")),
+                    region: arg("--rso_platform_id=")?.to_owned(),
+                },
+            ))
         })
-        .ok_or_else(|| {
-            tracing::warn!(
-                target = "lcu.auth",
-                "LeagueClientUx.exe 启动参数缺少 --remoting-auth-token"
-            );
-            ProcessInfoError::AuthTokenNotFound
-        })?;
-
-    let rso_platform_id = args
-        .iter()
-        .find(|arg| arg.starts_with("--rso_platform_id="))
-        .map(|arg| arg.strip_prefix("--rso_platform_id=").unwrap().to_string())
-        .ok_or_else(|| {
-            tracing::warn!(
-                target = "lcu.auth",
-                "LeagueClientUx.exe 启动参数缺少 --rso_platform_id"
-            );
-            ProcessInfoError::PlatformIdNotFound
-        })?;
-
-    let token_b64 = general_purpose::STANDARD.encode(format!("riot:{}", auth_token));
-    tracing::info!(
-        target = "lcu.auth",
-        port_len = port.len(),
-        region = %rso_platform_id,
-        token_len = token_b64.len(),
-        "LCU 鉴权信息解析成功"
-    );
-    Ok(AuthResponse {
-        token: token_b64,
-        port,
-        region: rso_platform_id,
-    })
+        .max_by_key(|(start, info)| (*start, info.pid))
+        .map(|(_, info)| info)
+        .ok_or(ProcessInfoError::ProcessNotAvailable)
 }
