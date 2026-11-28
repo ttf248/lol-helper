@@ -33,5 +33,5 @@ for (const disjoint of [false, true]) {
   updated.set('p0', { ...old, games });
   const updateMs = run(updated, new Map());
   console.log(JSON.stringify({ players: 10, rowsPerPlayer: 500, uniqueMatches: disjoint ? 5000 : 500,
-    initialMs, overlayMs, updateMs }));
+    initialMs, overlayMs, updateMs, peakRssMiB: Math.round(process.resourceUsage().maxRSS / 1024) }));
 }

@@ -340,4 +340,27 @@ mod tests {
         ));
         assert!(active.status.read().await.available);
     }
+    #[tokio::test]
+    #[ignore = "requires a disposable PostgreSQL database; run benchmark-startup.py"]
+    async fn failed_auth_keeps_active_pool() {
+        let url = std::env::var("FRANK_QA_DATABASE_URL").expect("disposable database required");
+        let active = DatabaseState::from_url(Some(url.clone()));
+        active.ensure_schema().await.unwrap();
+
+        let mut rejected = reqwest::Url::parse(&url).unwrap();
+        rejected
+            .set_password(Some("invalid-test-password"))
+            .unwrap();
+        let candidate = DatabaseState::from_url(Some(rejected.to_string()));
+        assert!(active.replace_pool(candidate).await.is_err());
+        assert!(active.status().await.available);
+
+        let client = active.require_client().await.unwrap();
+        let version: i32 = client
+            .query_one("SELECT MAX(version) FROM schema_migrations", &[])
+            .await
+            .unwrap()
+            .get(0);
+        assert_eq!(version, 6);
+    }
 }
