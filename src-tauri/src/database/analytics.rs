@@ -539,7 +539,7 @@ impl DatabaseState {
             target: "db.cache",
             op = "history_analysis_snapshot",
             purpose = "生成 PostgreSQL 历史分析快照",
-            puuid = %result.puuid,
+            puuid = %mask_puuid(&result.puuid),
             mode_key = ?result.mode_key,
             window_size = result.window_size,
             actual_games = result.actual_games,
@@ -549,5 +549,225 @@ impl DatabaseState {
             "历史分析快照生成完成"
         );
         Ok(result)
+    }
+}
+
+#[derive(Debug, Clone)]
+struct SelectedHistoryGame {
+    game_id: i64,
+    game_creation: i64,
+    source: String,
+    game_duration: Option<i32>,
+    champion_id: i32,
+    position: String,
+    kills: i32,
+    deaths: i32,
+    assists: i32,
+    win: bool,
+}
+
+#[derive(Debug, Clone)]
+struct DetailHistoryParticipant {
+    puuid: String,
+    team_id: i32,
+    champion_id: i32,
+    position: String,
+    kills: Option<i32>,
+    deaths: Option<i32>,
+    assists: Option<i32>,
+    win: bool,
+    gold_earned: Option<i32>,
+    total_damage_to_champions: Option<i32>,
+    total_damage_taken: Option<i32>,
+    total_minions: Option<i32>,
+    neutral_minions: Option<i32>,
+    vision_score: Option<i32>,
+    first_blood_kill: Option<bool>,
+}
+
+#[derive(Debug, Clone)]
+struct DetailHistoryTeam {
+    team_id: i32,
+    dragon_kills: Option<i32>,
+    baron_kills: Option<i32>,
+    tower_kills: Option<i32>,
+    rift_herald_kills: Option<i32>,
+    first_tower: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct MetricAccumulator {
+    total: f64,
+    count: i64,
+    win_total: f64,
+    win_count: i64,
+    loss_total: f64,
+    loss_count: i64,
+}
+
+impl MetricAccumulator {
+    fn add(&mut self, value: Option<f64>, win: bool) {
+        let Some(value) = value.filter(|value| value.is_finite()) else {
+            return;
+        };
+        self.total += value;
+        self.count += 1;
+        if win {
+            self.win_total += value;
+            self.win_count += 1;
+        } else {
+            self.loss_total += value;
+            self.loss_count += 1;
+        }
+    }
+
+    fn average(total: f64, count: i64) -> Option<f64> {
+        (count > 0).then(|| total / count as f64)
+    }
+
+    fn finish(&self) -> HistoryMetricStat {
+        let average = Self::average(self.total, self.count);
+        let win_average = Self::average(self.win_total, self.win_count);
+        let loss_average = Self::average(self.loss_total, self.loss_count);
+        HistoryMetricStat {
+            average,
+            win_average,
+            loss_average,
+            delta: win_average.zip(loss_average).map(|(win, loss)| win - loss),
+            coverage: self.count,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+struct HistoryDimensionAccumulator {
+    gold: MetricAccumulator,
+    taken: MetricAccumulator,
+    games: i64,
+    wins: i64,
+    kda: MetricAccumulator,
+    damage_per_minute: MetricAccumulator,
+    cs_per_minute: MetricAccumulator,
+    vision_per_minute: MetricAccumulator,
+    detail_games: i64,
+}
+
+impl HistoryDimensionAccumulator {
+    fn add(&mut self, win: bool, metrics: &HistoryGameMetrics) {
+        self.gold.add(metrics.gold_per_minute,win);
+        self.taken.add(metrics.damage_taken_per_minute,win);
+        self.games += 1;
+        self.wins += i64::from(win);
+        self.kda.add(Some(metrics.kda), win);
+        self.damage_per_minute.add(metrics.damage_per_minute, win);
+        self.cs_per_minute.add(metrics.cs_per_minute, win);
+        self.vision_per_minute.add(metrics.vision_per_minute, win);
+        if metrics.detail_available {
+            self.detail_games += 1;
+        }
+    }
+
+    fn finish_champion(&self, champion_id: i32) -> HistoryChampionStat {
+        HistoryChampionStat {
+            gold_per_minute: self.gold.finish().average,
+            damage_taken_per_minute: self.taken.finish().average,
+            champion_id,
+            games: self.games,
+            wins: self.wins,
+            win_rate: rate(self.wins, self.games),
+            average_kda: self.kda.finish().average,
+            damage_per_minute: self.damage_per_minute.finish().average,
+            cs_per_minute: self.cs_per_minute.finish().average,
+            vision_per_minute: self.vision_per_minute.finish().average,
+            detail_games: self.detail_games,
+        }
+    }
+
+    fn finish_position(&self, position: String) -> HistoryPositionStat {
+        HistoryPositionStat {
+            position,
+            games: self.games,
+            wins: self.wins,
+            win_rate: rate(self.wins, self.games),
+            average_kda: self.kda.finish().average,
+            damage_per_minute: self.damage_per_minute.finish().average,
+            cs_per_minute: self.cs_per_minute.finish().average,
+            vision_per_minute: self.vision_per_minute.finish().average,
+            detail_games: self.detail_games,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+struct HistoryGameMetrics {
+    kda: f64,
+    damage_per_minute: Option<f64>,
+    gold_per_minute: Option<f64>,
+    cs_per_minute: Option<f64>,
+    vision_per_minute: Option<f64>,
+    team_damage_share: Option<f64>,
+    damage_taken_per_minute: Option<f64>,
+    team_objective_score: Option<f64>,
+    first_blood_rate: Option<f64>,
+    first_tower_rate: Option<f64>,
+    detail_available: bool,
+}
+
+fn rate(wins: i64, games: i64) -> Option<f64> {
+    (games > 0).then(|| (wins as f64 / games as f64) * 100.0)
+}
+
+fn row_opt_i32(row: &Row, column: &str) -> Option<i32> {
+    row.try_get::<_, Option<i32>>(column).ok().flatten()
+}
+
+fn row_opt_bool(row: &Row, column: &str) -> Option<bool> {
+    row.try_get::<_, Option<bool>>(column).ok().flatten()
+}
+
+fn parse_detail_win(value: Option<&str>) -> bool {
+    matches!(
+        value.map(|value| value.trim().to_ascii_lowercase()).as_deref(),
+        Some("true") | Some("win") | Some("success")
+    )
+}
+
+fn round_metric(value: Option<f64>) -> Option<f64> {
+    value.map(|value| (value * 10.0).round() / 10.0)
+}
+
+pub(super) fn mode_key_for_queue(queue: i32) -> &'static str {
+    match queue { 400|430|490 => "match", 420|440 => "ranked", 450 => "aram", 2400|2401 => "hex-aram", _ => "other" }
+}
+fn supports_position(mode: Option<&str>) -> bool { !matches!(mode, Some("aram" | "hex-aram")) }
+
+#[derive(Default)]
+struct Streak { first: Option<bool>, ended: bool, count: i64 }
+impl Streak {
+    fn record(&mut self, win: bool) {
+        self.ended |= *self.first.get_or_insert(win) != win;
+        if !self.ended { self.count += 1; }
+    }
+    fn label(&self) -> &'static str {
+        match self.first { Some(true) => "win", Some(false) => "loss", None => "none" }
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test] fn streak_stops_at_first_result_flip() {
+        for (games,count,label) in [(vec![],0,"none"),(vec![true,true,false,true,true],2,"win"),(vec![false,true,true],1,"loss")] {
+            let mut streak = Streak::default();
+            for win in games { streak.record(win); }
+            assert_eq!((streak.count,streak.label()),(count,label));
+        }
+    }
+    #[test] fn mode_key_inferred_from_queue_id() {
+        assert_eq!([2400,420,450].map(mode_key_for_queue),["hex-aram","ranked","aram"]);
+    }
+    #[test] fn aram_skips_position_insights() {
+        assert!(!supports_position(Some("aram"))); assert!(!supports_position(Some("hex-aram"))); assert!(supports_position(Some("ranked")));
     }
 }

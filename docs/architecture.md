@@ -56,7 +56,7 @@ League Client（LCU 服务）
 
 ## 3. Tauri 窗口模型
 
-Tauri 配置中的 `background` 是初始隐藏窗口。后台页面随后通过 `WebviewWindow` 创建其他页面：
+Tauri 直接创建主窗口和隐藏后台。首次打开主窗口不依赖后台监听、登录状态或数据库检查完成。托盘重开和其他业务窗口由后台创建。
 
 | 窗口标签 | 页面 | 用途 |
 | --- | --- | --- |
@@ -117,7 +117,7 @@ Rust 侧使用 `#[tauri::command]` 暴露命令，并在 `src-tauri/src/lib.rs` 
 - Rust 宿主管理唯一的 `LcuConnectionManager`。每个 REST 请求使用当前会话快照。进程 PID、端口、大区或凭证变化时，管理器替换连接、递增 `generation` 并切换 WebSocket 订阅。守护任务从 2 秒、3 秒退避到 5 秒，持续等候客户端启动。
 - WebView 初始化时先订阅 `lcu_connection_changed`，再读取 `get_lcu_status`。连接代数与时间戳共同约束状态更新。登录身份变化通过 `lcu_account_changed` 广播，SGP 凭证及区域路由随会话失效。键盘监听在宿主进程中只注册一次。
 - Windows 宿主沿用现有提权清单以读取客户端进程参数。若后续改用 League 的 lockfile，应先验证不同安装路径、分区与权限下的发现和重连行为，再评估降低权限。日志仅记凭证长度、请求状态与耗时。
-- PostgreSQL 连接串按 `FRANK_DATABASE_URL`、`%APPDATA%\local-test-lab\db.json` 的 `databaseUrl` 或 `url` 字段、本机默认连接的顺序选择。设置面板可查看状态、重新连接并管理图片缓存。启动时迁移到 v5，账号和设置存于 `app_state`，举报结果存于 `moderation_cache`。
+- PostgreSQL 连接串按 `FRANK_DATABASE_URL`、`%APPDATA%\local-test-lab\db.json` 的 `databaseUrl` 或 `url` 字段的顺序选择。设置面板可查看状态、重新连接并管理图片缓存。启动时迁移到 v6，账号和设置存于 `app_state`，举报结果存于 `moderation_cache`。
 - 图片协议 `asset-cache://localhost` 由 Rust 处理。WebView2 使用对应的 HTTP 协议主机。本地文件位于 `%LOCALAPPDATA%\local-test-lab\asset-cache`。同一文件的写入串行化，缓存上限为 256 MiB。离线缺失的图标以内置 SVG 显示。
 - 主窗口与对局面板均可缩放。`recentMatchWindow` 可从托盘独立打开，也可接收 `replayGameId` 查看本地十人阵容。亮暗主题通过 `theme_changed` 即时同步至各窗口与 Naive UI。
 
@@ -172,3 +172,7 @@ VS Code 本身不必管理员运行。`.vscode/tauri-msvc.cmd` 检测到当前�
 4. 修改 Debug/Release 权限策略；
 5. 改变前端与 LCU 的通信方式；
 6. 改变 VS Code 的启动任务或调试配置。
+
+## 配置已有数据库
+
+首次升级旧版且原先使用内置连接的开发机，在仓库执行 `./scripts/migrate-db-config.ps1`。脚本从旧提交读取连接参数，仅在用户尚无配置时写入 `%APPDATA%/local-test-lab/db.json`。安装包用户可设置当前用户的 `FRANK_DATABASE_URL`，或在该 JSON 文件的 `databaseUrl` 字段填写自己的 PostgreSQL 连接串，随后在设置中点击“重连数据库”。新池校验失败时，设置显示此次错误和当前连接的健康状态。

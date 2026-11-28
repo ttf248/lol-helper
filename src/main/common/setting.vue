@@ -19,13 +19,17 @@ import { readConfigSetting, saveConfigSetting } from "@/background/utils/config"
 import { getDatabaseStatus } from "@/recentMatch/utils/databaseCache";
 const config: Ref<ConfigSettingTypes> = ref(readConfigSetting());
 const database = ref("正在连接 PostgreSQL");
+const reconnectError = ref("");
 const size = ref(0);
 async function updateStorage() {
     database.value = (await getDatabaseStatus()).message;
     size.value = await invoke<number>("asset_cache_size");
 }
 async function reconnect() {
-    try { await invoke("reconnect_database"); } finally { await updateStorage(); }
+    reconnectError.value = "";
+    try { await invoke("reconnect_database"); }
+    catch (error) { reconnectError.value = String(error); }
+    await updateStorage();
 }
 async function clearImages() {
     await invoke("clear_asset_cache");
@@ -173,7 +177,7 @@ const restart = async () => {
 						关闭自动打开后，进入游戏需点击右下角图标</n-tag
 					>
 				</n-list-item>
-				                <n-list-item><div class="flex justify-between items-center"><span>{{ database }}</span><n-button size="small" @click="reconnect">重连数据库</n-button></div></n-list-item>
+				                <n-list-item><div class="flex justify-between items-center"><span>{{ database }}<small v-if="reconnectError"> · 最近重连失败：{{ reconnectError }}</small></span><n-button size="small" @click="reconnect">重连数据库</n-button></div></n-list-item>
                 <n-list-item><div class="flex justify-between items-center"><span>离线图片缓存 · {{ (size / 1048576).toFixed(1) }} MiB</span><n-button size="small" @click="clearImages">清理缓存</n-button></div></n-list-item>
                 <n-list-item><div class="flex justify-between items-center"><span>启用远程黑名单服务</span><n-switch v-model:value="config.enableRemoteModeration" @update:value="saveConfig" /></div></n-list-item>
 <n-list-item style="padding-bottom: 0px">

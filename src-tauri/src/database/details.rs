@@ -1,4 +1,5 @@
 use super::*;
+use super::analytics::mode_key_for_queue;
 
 impl DatabaseState {
     pub async fn cache_game_detail(
@@ -434,4 +435,351 @@ impl DatabaseState {
         }
         Ok(result)
     }
+}
+
+fn number_value(object: &Value, key: &str) -> Option<i64> {
+    object.get(key).and_then(|value| {
+        value
+            .as_i64()
+            .or_else(|| value.as_u64().and_then(|number| i64::try_from(number).ok()))
+    })
+}
+
+fn string_value(object: &Value, key: &str) -> Option<String> {
+    object
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(ToString::to_string)
+}
+
+fn game_creation_date_value(
+    detail: &Value,
+    sgp_detail: Option<&Value>,
+    game_creation: Option<i64>,
+) -> Option<String> {
+    string_value(detail, "gameCreationDate")
+        .or_else(|| sgp_detail.and_then(|value| string_value(value, "gameCreationDate")))
+        .or_else(|| {
+            game_creation.and_then(|milliseconds| {
+                DateTime::<Utc>::from_timestamp_millis(milliseconds)
+                    .map(|date| date.to_rfc3339())
+            })
+        })
+}
+
+fn bool_value(object: &Value, key: &str) -> Option<bool> {
+    object.get(key).and_then(|value| {
+        value.as_bool().or_else(|| {
+            value.as_str().and_then(|text| match text.trim().to_ascii_lowercase().as_str() {
+                "true" | "win" | "success" => Some(true),
+                "false" | "fail" | "failure" => Some(false),
+                _ => None,
+            })
+        })
+    })
+}
+
+fn nested_number(object: &Value, parent: &str, key: &str) -> Option<i64> {
+    object.get(parent).and_then(|value| number_value(value, key))
+}
+
+fn nested_bool(object: &Value, parent: &str, key: &str) -> Option<bool> {
+    object.get(parent).and_then(|value| bool_value(value, key))
+}
+
+fn nested_nested_number(
+    object: &Value,
+    parent: &str,
+    child: &str,
+    key: &str,
+) -> Option<i64> {
+    object
+        .get(parent)
+        .and_then(|value| value.get(child))
+        .and_then(|value| number_value(value, key))
+}
+
+fn nested_nested_bool(
+    object: &Value,
+    parent: &str,
+    child: &str,
+    key: &str,
+) -> Option<bool> {
+    object
+        .get(parent)
+        .and_then(|value| value.get(child))
+        .and_then(|value| bool_value(value, key))
+}
+
+fn number_json(value: Option<i64>) -> Value {
+    value.map(Value::from).unwrap_or(Value::Null)
+}
+
+fn string_json(value: Option<String>) -> Value {
+    value.map(Value::String).unwrap_or(Value::Null)
+}
+
+fn bool_json(value: Option<bool>) -> Value {
+    value.map(Value::Bool).unwrap_or(Value::Null)
+}
+
+fn participant_number(participant: &Value, stats: &Value, key: &str) -> Value {
+    number_json(number_value(participant, key).or_else(|| number_value(stats, key)))
+}
+
+fn participant_bool(participant: &Value, stats: &Value, key: &str) -> Option<bool> {
+    bool_value(stats, key).or_else(|| bool_value(participant, key))
+}
+
+fn participant_rows(detail: &Value, sgp_detail: Option<&Value>) -> Vec<Value> {
+    let payload = sgp_detail.unwrap_or(detail);
+    let participants = payload
+        .get("participants")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let identity_map: HashMap<i64, &Value> = payload
+        .get("participantIdentities")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|identity| {
+            number_value(identity, "participantId").map(|id| (id, identity))
+        })
+        .collect();
+
+    participants
+        .iter()
+        .enumerate()
+        .filter_map(|(index, participant)| {
+            let stats = participant.get("stats").unwrap_or(participant);
+            let participant_id = number_value(participant, "participantId")
+                .or_else(|| number_value(stats, "participantId"))
+                .unwrap_or((index + 1) as i64);
+            let identity = identity_map.get(&participant_id).copied();
+            let identity_player = identity
+                .and_then(|value| value.get("player"))
+                .unwrap_or(&Value::Null);
+            let puuid = string_value(participant, "puuid")
+                .or_else(|| string_value(identity_player, "puuid"))?;
+            let team_id = number_value(participant, "teamId")
+                .or_else(|| number_value(stats, "teamId"))?;
+            let champion_id = number_value(participant, "championId")
+                .or_else(|| number_value(stats, "championId"))?;
+            let summoner_id = number_value(participant, "summonerId")
+                .or_else(|| number_value(identity_player, "summonerId"));
+            let account_id = number_value(participant, "accountId")
+                .or_else(|| number_value(identity_player, "accountId"));
+            let profile_icon_id = number_value(participant, "profileIcon")
+                .or_else(|| number_value(participant, "profileIconId"))
+                .or_else(|| number_value(identity_player, "profileIcon"));
+            let game_name = string_value(participant, "riotIdGameName")
+                .or_else(|| string_value(participant, "gameName"))
+                .or_else(|| string_value(identity_player, "gameName"));
+            let tag_line = string_value(participant, "riotIdTagline")
+                .or_else(|| string_value(participant, "tagLine"))
+                .or_else(|| string_value(identity_player, "tagLine"));
+            let legacy_name = string_value(participant, "summonerName")
+                .or_else(|| string_value(identity_player, "summonerName"));
+            let summoner_name = game_name
+                .as_ref()
+                .map(|name| match tag_line.as_ref() {
+                    Some(tag) if !name.to_ascii_lowercase().ends_with(
+                        &format!("#{}", tag.to_ascii_lowercase()),
+                    ) => format!("{name}#{tag}"),
+                    _ => name.clone(),
+                })
+                .or(legacy_name);
+            let position = string_value(participant, "teamPosition")
+                .or_else(|| string_value(participant, "individualPosition"))
+                .or_else(|| string_value(participant, "role"))
+                .or_else(|| {
+                    participant
+                        .get("timeline")
+                        .and_then(|timeline| string_value(timeline, "role"))
+                })
+                .unwrap_or_else(|| "UNKNOWN".to_string());
+            let win_bool = participant_bool(participant, stats, "win").unwrap_or(false);
+            let puuid_for_identity = puuid.clone();
+            let summoner_name_for_identity = summoner_name.clone();
+
+            let mut row = Map::new();
+            row.insert("participantId".to_string(), Value::from(participant_id));
+            row.insert("puuid".to_string(), Value::String(puuid));
+            row.insert("teamId".to_string(), Value::from(team_id));
+            row.insert("championId".to_string(), Value::from(champion_id));
+            row.insert(
+                "spell1Id".to_string(),
+                participant_number(participant, stats, "spell1Id"),
+            );
+            row.insert(
+                "spell2Id".to_string(),
+                participant_number(participant, stats, "spell2Id"),
+            );
+            row.insert("accountId".to_string(), number_json(account_id));
+            row.insert("summonerId".to_string(), number_json(summoner_id));
+            row.insert("profileIconId".to_string(), number_json(profile_icon_id));
+            row.insert("summonerName".to_string(), string_json(summoner_name));
+            row.insert("gameName".to_string(), string_json(game_name));
+            row.insert("tagLine".to_string(), string_json(tag_line));
+            row.insert("position".to_string(), Value::String(position));
+            row.insert("win".to_string(), Value::String(if win_bool {
+                "Win".to_string()
+            } else {
+                "Fail".to_string()
+            }));
+            row.insert("winBool".to_string(), Value::Bool(win_bool));
+
+            for key in [
+                "champLevel",
+                "kills",
+                "deaths",
+                "assists",
+                "item0",
+                "item1",
+                "item2",
+                "item3",
+                "item4",
+                "item5",
+                "item6",
+                "goldEarned",
+                "goldSpent",
+                "physicalDamageDealtToChampions",
+                "magicDamageDealtToChampions",
+                "trueDamageDealtToChampions",
+                "totalDamageDealtToChampions",
+                "totalDamageTaken",
+                "totalMinionsKilled",
+                "neutralMinionsKilled",
+                "visionScore",
+                "wardsPlaced",
+                "perk0",
+                "perk1",
+                "perk2",
+                "perk3",
+                "perk4",
+                "perk5",
+                "perkPrimaryStyle",
+                "perkSubStyle",
+                "doubleKills",
+                "tripleKills",
+                "quadraKills",
+                "pentaKills",
+                "largestKillingSpree",
+                "turretKills",
+            ] {
+                row.insert(key.to_string(), participant_number(participant, stats, key));
+            }
+            for key in ["firstBloodKill", "firstBloodAssist"] {
+                row.insert(
+                    key.to_string(),
+                    bool_json(participant_bool(participant, stats, key)),
+                );
+            }
+
+            row.insert(
+                "rawStats".to_string(),
+                if stats.is_object() {
+                    stats.clone()
+                } else {
+                    Value::Object(Map::new())
+                },
+            );
+            row.insert(
+                "rawTimeline".to_string(),
+                participant.get("timeline").cloned().unwrap_or(Value::Null),
+            );
+            row.insert(
+                "rawIdentity".to_string(),
+                if identity_player.is_object() {
+                    identity_player.clone()
+                } else {
+                    let mut identity_row = Map::new();
+                    identity_row.insert(
+                        "puuid".to_string(),
+                        Value::String(puuid_for_identity),
+                    );
+                    if let Some(id) = summoner_id {
+                        identity_row.insert("summonerId".to_string(), Value::from(id));
+                    }
+                    if let Some(name) = summoner_name_for_identity {
+                        identity_row.insert("summonerName".to_string(), Value::String(name));
+                    }
+                    Value::Object(identity_row)
+                },
+            );
+            Some(Value::Object(row))
+        })
+        .collect()
+}
+
+fn team_rows(detail: &Value, sgp_detail: Option<&Value>) -> Vec<Value> {
+    let payload = sgp_detail.unwrap_or(detail);
+    payload
+        .get("teams")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|team| {
+            let team_id = number_value(team, "teamId")?;
+            let mut row = Map::new();
+            row.insert("teamId".to_string(), Value::from(team_id));
+            row.insert(
+                "win".to_string(),
+                bool_json(bool_value(team, "win")),
+            );
+            for (key, objective, objective_key) in [
+                ("baronKills", "baron", "kills"),
+                ("dragonKills", "dragon", "kills"),
+                ("towerKills", "tower", "kills"),
+                ("inhibitorKills", "inhibitor", "kills"),
+                ("riftHeraldKills", "riftHerald", "kills"),
+                ("hordeKills", "horde", "kills"),
+                ("vilemawKills", "vilemaw", "kills"),
+            ] {
+                row.insert(
+                    key.to_string(),
+                    number_json(number_value(team, key).or_else(|| {
+                        nested_nested_number(team, "objectives", objective, objective_key)
+                            .or_else(|| nested_number(team, objective, objective_key))
+                    })),
+                );
+            }
+            for (key, objective) in [
+                ("firstBaron", "baron"),
+                ("firstBlood", "champion"),
+                ("firstInhibitor", "inhibitor"),
+                ("firstTower", "tower"),
+            ] {
+                row.insert(
+                    key.to_string(),
+                    bool_json(bool_value(team, key).or_else(|| {
+                        nested_nested_bool(team, "objectives", objective, "first")
+                            .or_else(|| nested_bool(team, objective, "first"))
+                    })),
+                );
+            }
+            row.insert(
+                "bans".to_string(),
+                team.get("bans")
+                    .cloned()
+                    .unwrap_or_else(|| Value::Array(Vec::new())),
+            );
+            row.insert(
+                "objectives".to_string(),
+                team.get("objectives")
+                    .cloned()
+                    .unwrap_or_else(|| Value::Object(Map::new())),
+            );
+            row.insert(
+                "feats".to_string(),
+                team.get("feats")
+                    .cloned()
+                    .unwrap_or_else(|| Value::Object(Map::new())),
+            );
+            Some(Value::Object(row))
+        })
+        .collect()
 }

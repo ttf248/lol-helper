@@ -1,10 +1,7 @@
 use super::*;
 
 impl DatabaseState {
-
-    /// 召唤师模糊搜索：只查询 summoners 表，通过 pg_trgm 的 similarity
-    /// 操作符匹配 game_name / tag_line / Riot ID 组合 / summoner_name /
-    /// display_name。搜索候选不读取 match_participants，也不计算战绩场数。
+    /// 合并资料库与历史玩家候选。空关键词按最近出现时间读取。
     pub async fn search_cached_summoners(
         &self,
         request: SearchCachedSummonersQuery,
@@ -17,73 +14,22 @@ impl DatabaseState {
             target: "db.cache",
             op = "search_cached_summoners",
             purpose = "召唤师模糊搜索",
-            query = %query,
+            query_chars = query.chars().count(),
             limit,
             "召唤师模糊搜索发起"
         );
 
         let client = self.require_client().await?;
-        let rows = client
-            .query(
-                r#"
-                SELECT * FROM (SELECT DISTINCT ON (puuid) * FROM (
-                SELECT summoner.puuid,
-                       summoner.summoner_id,
-                       summoner.game_name,
-                       summoner.tag_line,
-                       summoner.display_name,
-                       summoner.summoner_name,
-                       summoner.summoner_level,
-                       summoner.profile_icon_id,
-                       GREATEST(
-                           similarity(COALESCE(summoner.game_name, ''),     $1),
-                           similarity(COALESCE(summoner.tag_line, ''),      $1),
-                           similarity(
-                               COALESCE(summoner.game_name, '') ||
-                               CASE WHEN COALESCE(summoner.tag_line, '') = ''
-                                    THEN '' ELSE '#' || summoner.tag_line END,
-                               $1
-                           ),
-                           similarity(COALESCE(summoner.summoner_name, ''), $1),
-                           similarity(COALESCE(summoner.display_name, ''),  $1)
-                       )::REAL AS sim, 'summoner' AS profile_source, summoner.updated_at
-                  FROM summoners AS summoner
-                 WHERE (
-                       $1 = ''
-                    OR summoner.game_name         % $1
-                    OR summoner.tag_line          % $1
-                   OR (
-                       COALESCE(summoner.game_name, '') ||
-                       CASE WHEN COALESCE(summoner.tag_line, '') = ''
-                            THEN '' ELSE '#' || summoner.tag_line END
-                   ) % $1
-                   OR summoner.summoner_name     % $1
-                   OR summoner.display_name      % $1
-                   OR summoner.game_name         ILIKE '%' || $1 || '%'
-                   OR summoner.tag_line          ILIKE '%' || $1 || '%'
-                   OR (
-                       COALESCE(summoner.game_name, '') ||
-                       CASE WHEN COALESCE(summoner.tag_line, '') = ''
-                            THEN '' ELSE '#' || summoner.tag_line END
-                   ) ILIKE '%' || $1 || '%'
-                   OR summoner.summoner_name     ILIKE '%' || $1 || '%'
-                   OR summoner.display_name      ILIKE '%' || $1 || '%'
-                   )
-                 UNION ALL
-                 SELECT p.puuid, COALESCE(s.summoner_id,p.summoner_id,0), s.game_name, s.tag_line,
-                        s.display_name, p.summoner_name, s.summoner_level, s.profile_icon_id,
-                        similarity(p.summoner_name,$1), CASE WHEN s.puuid IS NULL THEN 'match_player' ELSE 'summoner' END,
-                        p.updated_at
-                 FROM match_players p LEFT JOIN summoners s USING (puuid)
-                 WHERE ($1 = '' OR p.summoner_name % $1 OR p.summoner_name ILIKE '%' || $1 || '%')
-                 ) hits ORDER BY puuid, profile_source DESC, sim DESC
-                 ) unique_hits ORDER BY sim DESC, updated_at DESC NULLS LAST, puuid
-                 LIMIT $2
-                "#,
-                &[&query, &limit],
-            )
-            .await
-            .map_err(|error| error.to_string())?;
+        let rows = if query.is_empty() {
+            client
+                .query(include_str!("recent_players.sql"), &[&limit])
+                .await
+        } else {
+            client
+                .query(include_str!("search_players.sql"), &[&query, &limit])
+                .await
+        }
+        .map_err(|error| error.to_string())?;
 
         let result: Vec<CachedSummonerSearchRow> = rows
             .into_iter()
@@ -105,7 +51,7 @@ impl DatabaseState {
             target: "db.cache",
             op = "search_cached_summoners",
             purpose = "召唤师模糊搜索",
-            query = %query,
+            query_chars = query.chars().count(),
             limit,
             count = result.len(),
             duration_ms = started.elapsed().as_millis() as u64,
@@ -114,10 +60,7 @@ impl DatabaseState {
         Ok(result)
     }
 
-    pub async fn cache_summoners(
-        &self,
-        request: CacheSummonerRequest,
-    ) -> Result<usize, String> {
+    pub async fn cache_summoners(&self, request: CacheSummonerRequest) -> Result<usize, String> {
         let started = std::time::Instant::now();
         if request.summoners.is_empty() {
             return Ok(0);
@@ -206,7 +149,10 @@ impl DatabaseState {
             .await
             .map_err(|error| error.to_string())?;
 
-        transaction.commit().await.map_err(|error| error.to_string())?;
+        transaction
+            .commit()
+            .await
+            .map_err(|error| error.to_string())?;
         self.summary_cache.lock().await.take();
         tracing::info!(
             target: "db.cache",
@@ -219,7 +165,9 @@ impl DatabaseState {
         Ok(request.summoners.len())
     }
 
-    pub(super) fn parse_cached_summoner(row: &tokio_postgres::Row) -> Result<CachedSummonerRow, String> {
+    pub(super) fn parse_cached_summoner(
+        row: &tokio_postgres::Row,
+    ) -> Result<CachedSummonerRow, String> {
         Ok(CachedSummonerRow {
             puuid: row.get("puuid"),
             summoner_id: row.get("summoner_id"),
@@ -233,9 +181,7 @@ impl DatabaseState {
             summoner_level: row.try_get("summoner_level").ok(),
             xp_since_last_level: row.try_get("xp_since_last_level").ok(),
             xp_until_next_level: row.try_get("xp_until_next_level").ok(),
-            percent_complete_for_next_level: row
-                .try_get("percent_complete_for_next_level")
-                .ok(),
+            percent_complete_for_next_level: row.try_get("percent_complete_for_next_level").ok(),
             privacy: row.try_get("privacy").ok(),
             name_change_flag: row.try_get("name_change_flag").ok(),
             reroll_points: row.try_get("reroll_points").ok(),
@@ -255,7 +201,7 @@ impl DatabaseState {
             target: "db.cache",
             op = "cached_summoner_by_puuid",
             purpose = "读取 PostgreSQL 召唤师缓存",
-            puuid = %puuid,
+            puuid = %mask_puuid(&puuid),
             "读取召唤师缓存发起"
         );
         let client = self.require_client().await?;
@@ -272,16 +218,13 @@ impl DatabaseState {
             )
             .await
             .map_err(|error| error.to_string())?;
-        let result = row
-            .as_ref()
-            .map(Self::parse_cached_summoner)
-            .transpose()?;
+        let result = row.as_ref().map(Self::parse_cached_summoner).transpose()?;
         match &result {
             Some(row) => tracing::info!(
                 target: "db.cache",
                 op = "cached_summoner_by_puuid",
                 purpose = "读取 PostgreSQL 召唤师缓存",
-                puuid = %puuid,
+                puuid = %mask_puuid(&puuid),
                 found = true,
                 updated_at = row.updated_at,
                 duration_ms = started.elapsed().as_millis() as u64,
@@ -291,7 +234,7 @@ impl DatabaseState {
                 target: "db.cache",
                 op = "cached_summoner_by_puuid",
                 purpose = "读取 PostgreSQL 召唤师缓存",
-                puuid = %puuid,
+                puuid = %mask_puuid(&puuid),
                 found = false,
                 duration_ms = started.elapsed().as_millis() as u64,
                 "读取召唤师缓存未命中"
@@ -329,10 +272,7 @@ impl DatabaseState {
             )
             .await
             .map_err(|error| error.to_string())?;
-        let result = row
-            .as_ref()
-            .map(Self::parse_cached_summoner)
-            .transpose()?;
+        let result = row.as_ref().map(Self::parse_cached_summoner).transpose()?;
         match &result {
             Some(row) => tracing::info!(
                 target: "db.cache",
@@ -340,7 +280,7 @@ impl DatabaseState {
                 purpose = "读取 PostgreSQL 召唤师缓存",
                 summoner_id,
                 found = true,
-                puuid = %row.puuid,
+                puuid = %mask_puuid(&row.puuid),
                 updated_at = row.updated_at,
                 duration_ms = started.elapsed().as_millis() as u64,
                 "读取召唤师缓存命中"
@@ -356,5 +296,37 @@ impl DatabaseState {
             ),
         }
         Ok(result)
+    }
+}
+
+impl DatabaseState {
+    pub(super) async fn get_cached_summoner_fallback(
+        &self,
+        puuid: Option<String>,
+        summoner_id: Option<i64>,
+    ) -> Result<Option<CachedSummonerRow>, String> {
+        let db = self.require_client().await?;
+        let id = match puuid {
+        Some(id) => id,
+        None if summoner_id.is_some() => match db.query_opt(
+            "SELECT puuid FROM (SELECT puuid,0 AS priority,game_id FROM game_detail_participants WHERE summoner_id=$1 AND puuid IS NOT NULL UNION ALL SELECT puuid,1,0 FROM match_players WHERE summoner_id=$1) identified ORDER BY priority, game_id DESC LIMIT 1",
+            &[&summoner_id]
+        ).await.map_err(|e|e.to_string())? {Some(row) => row.get(0), None => return Ok(None)},
+        None => match db.query_opt("SELECT puuid FROM match_participants GROUP BY puuid ORDER BY COUNT(*) DESC, puuid LIMIT 1",&[]).await.map_err(|e|e.to_string())? {
+            Some(row) => row.get(0), None => return Ok(None),
+        },
+    };
+        drop(db);
+        if let Some(row) = self.get_cached_summoner_by_puuid(id.clone()).await? {
+            return Ok(Some(row));
+        }
+        let db = self.require_client().await?;
+        let row = db.query_opt("SELECT puuid, COALESCE(summoner_id,0) AS summoner_id, game_name, tag_line, summoner_name, profile_icon_id, 0::BIGINT AS updated_at_epoch FROM (
+        (SELECT puuid,summoner_id,game_name,tag_line,summoner_name,profile_icon_id,0 AS priority FROM game_detail_participants WHERE puuid=$1 ORDER BY game_id DESC LIMIT 1)
+        UNION ALL SELECT puuid,summoner_id,NULL,NULL,summoner_name,NULL,1 FROM match_players WHERE puuid=$1
+    ) profiles ORDER BY priority LIMIT 1", &[&id]).await.map_err(|e|e.to_string())?;
+        row.as_ref()
+            .map(DatabaseState::parse_cached_summoner)
+            .transpose()
     }
 }
