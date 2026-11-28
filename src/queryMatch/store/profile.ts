@@ -12,6 +12,7 @@ export const profileActions = {
 		async init(this: MatchWorkspace, target?: number | SummonerInitTarget, locSumId?: number) {
             const {summonerId, puuid, fallbackName} = typeof target === "object" ? target : { summonerId: target, puuid: undefined, fallbackName: undefined };
             locSumId ??= typeof target === "object" ? target.locSumId : undefined;
+            this.viewingSelf = target === undefined || (puuid ? isCurrentSummoner(puuid) : Boolean(summonerId && summonerId === this.localSumId));
             this.filter = 0;
             this.page = 1;
             ++this.pageRequestId;

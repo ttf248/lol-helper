@@ -33,9 +33,9 @@ export const initLcuStatus = () => initialization ??= (async () => {
         initialization = undefined;
     }
 })();
-export const onLcuConnection = (handler: (phase: LcuSnapshot["phase"]) => void) =>
+export const onLcuConnection = (handler: (phase: LcuSnapshot["phase"]) => void, immediate = true) =>
     watch(() => [lcuStatus.phase, lcuStatus.generation] as const,
-        ([phase]) => handler(phase), { immediate: true });
+        ([phase]) => handler(phase), { immediate });
 export const onLcuAccountChange = (handler: () => void) =>
     watch(() => lcuStatus.accountRevision, handler);
 export const reconnectLcu = async () => apply(await invoke<LcuSnapshot>("reconnect_lcu"));

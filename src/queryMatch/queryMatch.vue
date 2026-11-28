@@ -35,8 +35,6 @@ import { takeProfile, type ProfileTarget } from "@/utils/profileNavigation";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { initLcuStatus, lcuStatus, onLcuConnection, onLcuAccountChange } from "@/utils/lcuStatus";
 import { querySummonerInfo } from "@/lcu/aboutSummoner";
-import { clearMatchPartyCache } from "./composables/useMatchPartyAnalysis";
-import { clearRecentAnalysisCache } from "@/recentMatch/utils/recentAnalytics";
 import { resetDatabaseCache } from "@/recentMatch/utils/databaseCache";
 import { readLocalSumInfo } from "@/utils/localSumInfo";
 import {
@@ -60,6 +58,8 @@ const blackMatchDetails: Ref<[ParticipantsInfo, number] | null> = ref(null);
 // activeTab 提升到 store 里，让历史分析面板里的可点击玩家 ID
 // 在切换召唤师后能直接写回 "matches"。
 const stops: (() => void)[] = [];
+let disposed = false;
+let accountVersion = 0;
 
 const historicalMatches = computed<MatchItemTypes[]>(() => {
     const matches =
@@ -109,6 +109,7 @@ onBeforeMount(() => {
 
 onMounted(async () => {
     await initLcuStatus();
+    if (disposed) return;
     const navigate = (p: { puuid?: string; summonerId?: number; summonerName?: string }) => {
         matchStore.setActiveTab("matches");
         return matchStore.init({ ...p, fallbackName: p.summonerName });
@@ -118,10 +119,11 @@ onMounted(async () => {
         if (target) void navigate(target);
     };
     if (getCurrentWindow().label === "mainWindow") {
-        stops.push(await listen<ProfileTarget>("navigate_summoner", ({payload}) => consume(payload)));
+        const stop = await listen<ProfileTarget>("navigate_summoner", ({payload}) => consume(payload));
+        if (disposed) { stop(); return; }
+        stops.push(stop);
         consume();
     }
-    let accountVersion = 0;
     const refreshAccount = async () => {
         const version = ++accountVersion;
         if (!lcuStatus.connected) return;
@@ -130,11 +132,16 @@ onMounted(async () => {
         const current = await querySummonerInfo(undefined, undefined, undefined, true);
         if (!current || version !== accountVersion || !lcuStatus.connected) return;
         if (previous.puuid !== current.puuid || previous.newPlatformId !== lcuStatus.region || !matchStore.sumInfo) {
+            const [{clearMatchPartyCache}, {clearRecentAnalysisCache}] = await Promise.all([
+                import("./composables/useMatchPartyAnalysis"),
+                import("@/recentMatch/utils/recentAnalytics"),
+            ]);
+            if (version !== accountVersion || disposed) return;
             clearMatchPartyCache("account changed");
             clearRecentAnalysisCache();
             resetDatabaseCache("account changed");
             matchStore.localSumId = current.currentId;
-            if (requestId === matchStore.queryRequestId && (!matchStore.sumInfo || matchStore.sumInfo.info.puuid === previous.puuid)) {
+            if (requestId === matchStore.queryRequestId && matchStore.viewingSelf) {
                 await matchStore.init();
             }
         } else if (current.puuid === matchStore.sumInfo.info.puuid && !matchStore.matchLoading && matchStore.page === 1 && !matchStore.filter) {
@@ -153,7 +160,11 @@ onMounted(async () => {
     }));
     stops.push(onLcuAccountChange(refreshAccount));
 });
-onBeforeUnmount(() => stops.forEach(stop => stop()));
+onBeforeUnmount(() => {
+    disposed = true;
+    ++accountVersion;
+    stops.forEach(stop => stop());
+});
 let trendRequest = 0;
 async function openTrend(gameId: number) {
     const request = ++trendRequest;

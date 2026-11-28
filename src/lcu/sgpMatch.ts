@@ -230,7 +230,7 @@ export class SgpMatchHistoryService {
 					"x-akari-token-type": "entitlements",
 				},
 			},
-		}, undefined, undefined);
+		});
 
 		const { response, body, data } = await this.fetchJsonWithTimeout<{
 			games?: unknown;

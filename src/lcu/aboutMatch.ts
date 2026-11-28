@@ -1,4 +1,4 @@
-import { listen } from "@tauri-apps/api/event";
+import { onLcuAccountChange, onLcuConnection } from "@/utils/lcuStatus";
 import { invokeLcu } from "./index";
 import { SgpMatchHistoryService } from "./sgpMatch";
 import {
@@ -132,9 +132,8 @@ export function resetSgpAuth(reason = "session changed") {
     inFlightHistoryRequests.clear();
     sgpService.invalidateAuth(reason);
 }
-for (const event of ["lcu_connection_changed", "lcu_account_changed"]) {
-    void listen(event, () => resetSgpAuth(event));
-}
+onLcuConnection(() => resetSgpAuth("connection changed"), false);
+onLcuAccountChange(() => resetSgpAuth("account changed"));
 
 // 共享历史接口调用模板：current-summoner 与 PUUID endpoint 的查询、
 // 校验、分页检测逻辑几乎完全相同，差异仅在 URL / 标签名 / 是否带

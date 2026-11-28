@@ -23,6 +23,7 @@ export const createIdleHistoryCacheSync = (): HistoryCacheSyncStatus => ({
 
 export const createMatchState = () => {
 		return {
+			viewingSelf: true,
 			summonerId: -1,
 			localSumId: -1,
 			matchList: [] as SimpleMatchDetailsTypes[] | null,
