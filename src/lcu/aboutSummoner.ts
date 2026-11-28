@@ -71,6 +71,7 @@ export const querySummonerInfo = async (
 	summonerId?: number | string,
 	summonerName?: string,
     puuid?: string,
+    requireLive = false,
 ): Promise<summonerInfo | null> => {
     await initLcuStatus();
     const id = Number(summonerId) || 0;
@@ -90,9 +91,9 @@ export const querySummonerInfo = async (
             : id ? `/lol-summoner/v1/summoners/${id}`
             : puuid ? `/lol-summoner/v2/summoners/puuid/${encodeURIComponent(puuid)}`
             : `/lol-summoner/v1/summoners?${new URLSearchParams({ name: summonerName!.trim() })}`;
-        const generation = lcuStatus.generation;
+        const {generation, accountRevision} = lcuStatus;
         const info = await invokeLcu<lcuSummonerInfo>("get", endpoint);
-        if (info?.puuid && info.summonerId > 0 && generation === lcuStatus.generation) {
+        if (info?.puuid && info.summonerId > 0 && lcuStatus.connected && generation === lcuStatus.generation && accountRevision === lcuStatus.accountRevision) {
             if (isLocal) {
                 const previous = readLocalSumInfo();
                 const region = lcuStatus.region || (previous.puuid === info.puuid ? previous.newPlatformId : "") || "";
@@ -105,7 +106,7 @@ export const querySummonerInfo = async (
             return buildSummonerInfo(info);
         }
     }
-    if (!isLocal) return null;
+    if (!isLocal || requireLive) return null;
     const previous = readLocalSumInfo();
     let cached = previous.puuid ? await getCachedSummonerFallback(previous.puuid) : null;
     if (!cached) {

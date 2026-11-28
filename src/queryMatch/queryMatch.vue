@@ -31,7 +31,9 @@ import { ParticipantsInfo } from "@/queryMatch/utils/MatchDetail";
 const MatchContent = defineAsyncComponent(
     () => import("@/queryMatch/common/matchContent.vue"),
 );
-import { initLcuStatus, lcuStatus, type LcuSnapshot } from "@/utils/lcuStatus";
+import { takeProfile, type ProfileTarget } from "@/utils/profileNavigation";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { initLcuStatus, lcuStatus, onLcuConnection, onLcuAccountChange } from "@/utils/lcuStatus";
 import { querySummonerInfo } from "@/lcu/aboutSummoner";
 import { clearMatchPartyCache } from "./composables/useMatchPartyAnalysis";
 import { clearRecentAnalysisCache } from "@/recentMatch/utils/recentAnalytics";
@@ -111,39 +113,45 @@ onMounted(async () => {
         matchStore.setActiveTab("matches");
         return matchStore.init({ ...p, fallbackName: p.summonerName });
     };
-    stops.push(await listen<Parameters<typeof navigate>[0]>("navigate_summoner", ({payload}) => void navigate(payload)));
+    const consume = (event?: ProfileTarget) => {
+        const target = takeProfile(event);
+        if (target) void navigate(target);
+    };
+    if (getCurrentWindow().label === "mainWindow") {
+        stops.push(await listen<ProfileTarget>("navigate_summoner", ({payload}) => consume(payload)));
+        consume();
+    }
     let accountVersion = 0;
     const refreshAccount = async () => {
         const version = ++accountVersion;
         if (!lcuStatus.connected) return;
         const previous = readLocalSumInfo();
-        const current = await querySummonerInfo();
+        const requestId = matchStore.queryRequestId;
+        const current = await querySummonerInfo(undefined, undefined, undefined, true);
         if (!current || version !== accountVersion || !lcuStatus.connected) return;
         if (previous.puuid !== current.puuid || previous.newPlatformId !== lcuStatus.region || !matchStore.sumInfo) {
             clearMatchPartyCache("account changed");
             clearRecentAnalysisCache();
             resetDatabaseCache("account changed");
-            await matchStore.init();
-        } else if (current.puuid === matchStore.sumInfo.info.puuid) {
+            matchStore.localSumId = current.currentId;
+            if (requestId === matchStore.queryRequestId && (!matchStore.sumInfo || matchStore.sumInfo.info.puuid === previous.puuid)) {
+                await matchStore.init();
+            }
+        } else if (current.puuid === matchStore.sumInfo.info.puuid && !matchStore.matchLoading && matchStore.page === 1 && !matchStore.filter) {
             await matchStore.refreshFirstPage(current.puuid, matchStore.queryRequestId);
         }
     };
-    stops.push(await listen<LcuSnapshot>("lcu_connection_changed", ({ payload }) => {
-        if (payload.phase === "connected") void refreshAccount();
+    stops.push(onLcuConnection(phase => {
+        if (phase === "connected") void refreshAccount();
         else {
             ++accountVersion;
             const puuid = matchStore.sumInfo?.info.puuid;
-            if (payload.phase === "disconnected" && puuid && matchStore.filter === 0) {
+            if (phase === "disconnected" && puuid && matchStore.filter === 0) {
                 void matchStore.refreshMatchAvailableCount(puuid);
             }
         }
     }));
-    stops.push(await listen("lcu_account_changed", refreshAccount));
-    const pending = localStorage.getItem("pendingSummoner");
-    if (pending) {
-        localStorage.removeItem("pendingSummoner");
-        try { await navigate(JSON.parse(pending)); } catch { /* stale window navigation */ }
-    }
+    stops.push(onLcuAccountChange(refreshAccount));
 });
 onBeforeUnmount(() => stops.forEach(stop => stop()));
 let trendRequest = 0;

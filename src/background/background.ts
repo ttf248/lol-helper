@@ -1,5 +1,5 @@
 import { Window as AppWindow } from "@tauri-apps/api/window";
-import { initLcuStatus, type LcuSnapshot } from "@/utils/lcuStatus";
+import { initLcuStatus, onLcuConnection } from "@/utils/lcuStatus";
 import "./utils/tray.ts";
 import { GameFlow } from "./gameFlow.ts";
 import { invoke } from "@tauri-apps/api/core";
@@ -25,12 +25,12 @@ class Background {
 		// 先注册监听，再启动 Rust 侧客户端探测，避免客户端已经运行时丢失首个事件。
 		await listen("open_main_window", async () => { if (!await AppWindow.getByLabel("mainWindow")) new MainWindow(); });
         await initLcuStatus();
-        await listen<LcuSnapshot>("lcu_connection_changed", async ({ payload }) => {
-            if (payload.phase === "connected") {
+        onLcuConnection(async phase => {
+            if (phase === "connected") {
                 await invoke("init_keyboard");
                 await getClientPath();
                 await this.gameFlow.recoverGameInWindow();
-            } else if (payload.phase === "disconnected" && !await invoke<boolean>("is_game_start")) {
+            } else if (phase === "disconnected" && !await invoke<boolean>("is_game_start")) {
                 await emitTo("recentMatchWindow", "hide_live_panel");
             }
         });

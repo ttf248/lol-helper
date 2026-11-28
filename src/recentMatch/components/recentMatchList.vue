@@ -163,14 +163,14 @@ const teamGroupByPuuid = computed(() => {
 const groupForPlayer = (puuid: string) => teamGroupByPuuid.value.get(puuid);
 
 const partyIsFourPlusOne = (group: PartyGroupAnalysis) => fourPlusOne(group, sumList, teamGroups.value);
+import { queueProfile } from "@/utils/profileNavigation";
 async function openProfile(player: RecentSumInfo) {
+    const target = queueProfile({ puuid: player.puuid, summonerId: player.summonerId, summonerName: player.summonerName });
     const main = await Window.getByLabel("mainWindow");
-    const target = { puuid: player.puuid, summonerId: player.summonerId, summonerName: player.summonerName };
     if (main) {
         await main.show();
         await emitTo("mainWindow", "navigate_summoner", target);
     } else {
-        localStorage.setItem("pendingSummoner", JSON.stringify(target));
         await emitTo("background","open_main_window");
     }
 }
