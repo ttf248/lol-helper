@@ -6,7 +6,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { emitTo, listen } from "@tauri-apps/api/event";
 import { MainWindow } from "./utils/creatWindow.ts";
 import { TaskTracker } from "./utils/TaskTracker.ts";
-import { configInit, getClientPath } from "@/background/utils/config.ts";
+import { getClientPath } from "@/background/utils/config.ts";
 import { installLogBridge } from "@/utils/logBridge";
 import { installGlobalErrorHandlers, logger } from "@/utils/logger";
 
@@ -15,7 +15,6 @@ class Background {
 	private taskTracker: TaskTracker;
 
 	constructor() {
-		new MainWindow();
 		this.gameFlow = new GameFlow();
 		this.taskTracker = new TaskTracker();
 		void this.initializeListeners();
@@ -98,7 +97,6 @@ const bootstrap = async () => {
     // 日志桥是可选能力，不能因为事件监听失败而阻止主业务启动。
   }
   installGlobalErrorHandlers();
-  await configInit();
   new Background();
   logger.info({
     tag: "background.bootstrap",

@@ -26,10 +26,11 @@ export const saveConfigSetting = (setting: ConfigSettingTypes) => {
 export async function configInit() {
     const saved = localStorage.getItem("configSetting") ? readConfigSetting()
         : await invoke<ConfigSettingTypes | null>("get_app_state", {key: "config_setting"}).catch(() => null);
-    const config = { ...configSetting, ...saved };
+    const config = localStorage.getItem("configSetting") ? readConfigSetting() : { ...configSetting, ...saved };
     config.theme = localStorage.getItem("theme") ?? config.theme;
     localStorage.setItem("theme", config.theme);
-    saveConfigSetting(config);
+    localStorage.setItem("configSetting", JSON.stringify(config));
+    return config;
 }
 
 export const getClientPath = async () => {

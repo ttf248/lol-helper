@@ -1,5 +1,6 @@
 mod lcu;
 mod database;
+mod startup;
 mod asset_cache;
 mod lol_window_tracker;
 mod observability;
@@ -34,6 +35,7 @@ pub struct LocalTestState {
 
 #[tokio::main]
 pub async fn run() {
+    startup::begin();
     // 同时初始化 tracing-subscriber，所有后续业务日志走 NDJSON 文件落地。
     observability::log::init_logger();
     tracing::info!(
@@ -53,6 +55,7 @@ pub async fn run() {
             dock_side: Arc::new(Mutex::new("Right".to_string())),
         })
         .setup(|app| {
+            startup::startup_milestone("host-ready");
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 // 首次数据请求会等待同一把锁，窗口可以在检查数据库时加载。
@@ -62,6 +65,7 @@ pub async fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            startup::startup_milestone,
             lcu::get_lcu_status,
             lcu::reconnect_lcu,
             get_lol_region,

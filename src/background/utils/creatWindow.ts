@@ -2,8 +2,6 @@ import { invoke } from "@tauri-apps/api/core";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { window } from "@tauri-apps/api";
 import { emitTo } from "@tauri-apps/api/event";
-import { readConfigSetting } from "./config";
-import { ConfigSettingTypes } from "../types";
 
 const MAIN_WINDOW_SIZE = { width: 1220, height: 780, minWidth: 1080, minHeight: 680 };
 // 对局内面板需要同时容纳双方各 5 名玩家；固定窗口过窄时，
@@ -38,18 +36,7 @@ export class MainWindow {
 			center: true,
 			transparent: true,
 		});
-		webview.once("tauri://created", async function () {
-			webview.show();
-			const isTracker: ConfigSettingTypes = readConfigSetting();
-
-			const enabled = isTracker.lolTracker > 0;
-			const side = isTracker.lolTracker === 1 ? "Left" : "Right";
-			// 1. 同步配置到后端状态
-			await invoke("sync_tracker_config", { enabled, side });
-
-			// 2. 尝试启动循环（内部有锁，不怕多次执行）
-			await invoke("start_tracking_loop");
-		});
+        webview.once("tauri://created", () => webview.show());
 	}
 }
 

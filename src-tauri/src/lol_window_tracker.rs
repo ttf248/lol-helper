@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
-use tauri::{Manager, PhysicalPosition, WebviewWindow};
+use tauri::{Manager, PhysicalPosition, AppHandle};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
@@ -14,7 +14,7 @@ pub struct LolTracker;
 impl LolTracker {
     // 接收控制信号 is_enabled
     pub fn start_tracking(
-        window: WebviewWindow,
+        app: AppHandle,
         is_enabled: Arc<AtomicBool>,
         dock_side: Arc<Mutex<String>>,
     ) {
@@ -23,15 +23,17 @@ impl LolTracker {
             let mut last_side: Option<String> = None;
 
             loop {
-                if window.inner_position().is_err() {
-                    break;
-                }
 
                 if !is_enabled.load(Ordering::Relaxed) {
                     thread::sleep(Duration::from_millis(500));
                     continue;
                 }
 
+                let Some(window) = app.get_webview_window("mainWindow") else {
+                    last_pos = None;
+                    thread::sleep(Duration::from_millis(250));
+                    continue;
+                };
                 unsafe {
                     if let Some((hwnd, visible_rect)) = Self::get_lol_visible_rect() {
                         // 1. 检测客户端是否处于“非活跃/隐藏”状态
@@ -140,8 +142,5 @@ pub fn start_tracking_loop(state: tauri::State<'_, LocalTestState>, window: taur
     if state.is_running.swap(true, Ordering::SeqCst) {
         return;
     }
-    let main_win = window
-        .get_webview_window("mainWindow")
-        .expect("not found mainWindow");
-    LolTracker::start_tracking(main_win, state.is_enabled.clone(), state.dock_side.clone());
+    LolTracker::start_tracking(window.app_handle().clone(), state.is_enabled.clone(), state.dock_side.clone());
 }

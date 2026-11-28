@@ -12,6 +12,19 @@
 	"app": {
 		"windows": [
 			{
+				"label": "mainWindow",
+				"title": "本地试验台 - 我的战绩",
+				"url": "src/main/index.html",
+				"width": 1220,
+				"height": 780,
+				"minWidth": 1080,
+				"minHeight": 680,
+				"resizable": true,
+				"decorations": false,
+				"center": true,
+				"transparent": true
+			},
+			{
 				"label": "background",
 				"title": "background",
 				"url": "src/background/index.html",

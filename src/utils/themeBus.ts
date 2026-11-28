@@ -7,7 +7,7 @@ function apply(value: Theme) {
     localStorage.setItem("theme", value);
     document.documentElement.classList.toggle("dark", value === "dark");
 }
-apply(theme.value);
+document.documentElement.classList.toggle("dark", theme.value === "dark");
 void listen<Theme>("theme_changed", ({payload}) => apply(payload));
 export async function setTheme(value: Theme) {
     apply(value);
