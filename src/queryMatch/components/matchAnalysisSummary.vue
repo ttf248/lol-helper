@@ -1,10 +1,6 @@
 <script setup lang="ts">
 import {
   NAvatar,
-  NSpace,
-  NTag,
-  NSteps,
-  NStep,
   NIcon,
   NProgress,
   NCollapse,
@@ -27,10 +23,7 @@ const usedRole = Object.keys(roles).reduce((left, right) =>
     ? left
     : right,
 );
-const width = pageType === 0 ? 55 : 45;
-const proStyle = `width: ${width}px;font-size: 14px`;
-const colorGreen = { color: "#18A058", bgColor: "rgba(24,160,88,0.2)" };
-const colorBlue = { color: "#f0a020", bgColor: "rgba(240,160,32,0.2)" };
+const width = pageType === 0 ? 54 : 48;
 const expandedNames = ref<string[]>([]);
 
 const getImg = (champId: number) => getChampionImageUrl(champId);
@@ -46,42 +39,149 @@ const getRoleRate = (key: string) =>
 </script>
 
 <template>
-  <div class="pl-0.5">
-    <n-steps size="small" vertical>
-      <n-step style="margin: 4px 0" title="近期使用英雄">
-        <template #icon><n-icon><Crown /></n-icon></template>
-        <n-space justify="space-between">
-          <n-space vertical v-for="champ in analysisData.top3Champions" :key="champ.champId">
-            <n-avatar style="display: block" :size="width" :src="getImg(champ.champId)" />
-            <n-tag :bordered="false" size="small" class="text-sm" :style="{ width: `${width}px`, justifyContent: 'center' }">
-              {{ champ.count }}/{{ analysisData.totalChampions }}
-            </n-tag>
-          </n-space>
-        </n-space>
-      </n-step>
-      <n-collapse v-model:expanded-names="expandedNames" arrow-placement="right">
-          <n-collapse-item name="positions">
-            <template #header>
-            <span>近期位置偏好</span>
-          </template>
-          <n-space :class="pageType === 1 ? 'pt-1' : ''" :size="pageType === 1 ? [12, 10] : [12, 8]" justify="space-between">
-            <n-space vertical v-for="pos in posRate" :key="pos.key">
-              <n-progress
-                :style="proStyle"
-                type="circle"
-                :stroke-width="10"
-                :percentage="getRoleRate(pos.key)"
-                :color="usedRole !== pos.key ? colorGreen.color : colorBlue.color"
-                :rail-color="usedRole !== pos.key ? colorGreen.bgColor : colorBlue.bgColor"
-              />
-              <n-tag :bordered="false" round :style="{ width: `${width}px`, height: '22px', padding: '0 12px' }">
-                <template #avatar><n-avatar style="background-color: #ffffff00" :src="pos.imgUrl" /></template>
-                <span v-if="pageType === 0" class="absolute" style="top: 7px; right: 5px">{{ pos.name }}</span>
-              </n-tag>
-            </n-space>
-          </n-space>
-        </n-collapse-item>
-      </n-collapse>
-    </n-steps>
+  <div class="analysis-summary">
+    <section class="summary-section">
+      <div class="section-head">
+        <n-icon size="14" class="section-icon"><Crown /></n-icon>
+        <span>近期使用英雄</span>
+      </div>
+      <div class="champ-grid">
+        <div
+          v-for="champ in analysisData.top3Champions"
+          :key="champ.champId"
+          class="champ-item"
+        >
+          <n-avatar
+            class="champ-avatar"
+            :size="width"
+            :src="getImg(champ.champId)"
+          />
+          <span class="champ-count">{{ champ.count }}/{{ analysisData.totalChampions }}</span>
+        </div>
+      </div>
+    </section>
+
+    <n-collapse v-model:expanded-names="expandedNames" arrow-placement="right" class="position-collapse">
+      <n-collapse-item name="positions">
+        <template #header>
+          <span class="collapse-label">近期位置偏好</span>
+        </template>
+        <div class="pos-grid">
+          <div v-for="pos in posRate" :key="pos.key" class="pos-item">
+            <n-progress
+              class="pos-ring"
+              :style="{ width: `${width}px` }"
+              type="circle"
+              :stroke-width="9"
+              :percentage="getRoleRate(pos.key)"
+              :color="usedRole === pos.key ? 'var(--color-accent)' : 'var(--color-win)'"
+              :rail-color="usedRole === pos.key ? 'var(--color-accent-soft)' : 'var(--color-win-soft)'"
+            />
+            <div class="pos-meta">
+              <img :src="pos.imgUrl" class="pos-icon" :alt="pos.name" />
+              <span>{{ pos.name }}</span>
+            </div>
+          </div>
+        </div>
+      </n-collapse-item>
+    </n-collapse>
   </div>
 </template>
+
+<style scoped>
+.analysis-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.summary-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.section-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.section-icon {
+  color: var(--color-accent);
+}
+
+.champ-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.champ-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.champ-avatar {
+  display: block;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+}
+
+.champ-count {
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  background: var(--surface-subtle);
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+
+.position-collapse {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 8px;
+}
+
+.collapse-label {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.pos-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px 6px;
+  padding-top: 4px;
+}
+
+.pos-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.pos-ring :deep(.n-progress-text) {
+  font-size: 11px !important;
+  font-variant-numeric: tabular-nums;
+}
+
+.pos-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+
+.pos-icon {
+  width: 14px;
+  height: 14px;
+}
+</style>

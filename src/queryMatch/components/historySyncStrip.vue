@@ -157,16 +157,11 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 4px 12px 5px;
-  background: rgba(255, 255, 255, 0.92);
+  padding: 5px 12px 6px;
+  background: color-mix(in srgb, var(--surface-elevated) 92%, transparent);
   backdrop-filter: blur(8px);
-  border-top: 1px solid rgba(128, 128, 128, 0.18);
+  border-top: 1px solid var(--border-subtle);
   pointer-events: auto;
-}
-
-:global(.dark) .history-sync-strip {
-  background: rgba(24, 24, 28, 0.92);
-  border-top-color: rgba(255, 255, 255, 0.1);
 }
 
 .history-sync-strip__row {
@@ -179,15 +174,15 @@ onBeforeUnmount(() => {
 }
 
 .history-sync-strip__row--complete {
-  background: rgba(24, 160, 88, 0.06);
+  background: var(--color-win-soft);
 }
 
 .history-sync-strip__row--limited {
-  background: rgba(240, 160, 32, 0.08);
+  background: var(--color-accent-soft);
 }
 
 .history-sync-strip__row--error {
-  background: rgba(208, 48, 80, 0.08);
+  background: var(--color-loss-soft);
 }
 
 .history-sync-strip__label {
@@ -209,19 +204,19 @@ onBeforeUnmount(() => {
 
 .history-sync-strip__name {
   font-weight: 600;
-  color: var(--n-text-color);
+  color: var(--text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .history-sync-strip__sep {
-  color: rgba(128, 128, 128, 0.5);
+  color: var(--border-strong);
 }
 
 .history-sync-strip__message {
-  color: rgba(128, 128, 128, 0.85);
-  font-size: 11px;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

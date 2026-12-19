@@ -3,7 +3,6 @@ import { assetPlaceholder } from "@/utils/assetUrl";
 import {
     NDrawerContent,
     NAvatar,
-    NSpace,
     NTag,
     NList,
     NListItem,
@@ -70,7 +69,7 @@ const getImgUrl = (rune: number) => {
 
         <!--    符文-->
         <div
-            class="flex justify-between border-dashed my-3 border border-gray-300 rounded p-1 dark:border-gray-700"
+            class="rune-box"
         >
             <img
                 v-for="runeIndex in personalDetails.runesList"
@@ -86,32 +85,10 @@ const getImgUrl = (rune: number) => {
                 style="padding: 5px 0"
                 v-for="item in personalDetails.listItemData"
             >
-                <n-space justify="space-between">
-                    <n-tag
-                        class="text-gray-400"
-                        style="
-                            width: 70px;
-                            justify-content: center;
-                            font-size: 13px;
-                        "
-                        :bordered="false"
-                        size="small"
-                    >
-                        {{ item[0] }}
-                    </n-tag>
-                    <n-tag
-                        class="text-gray-400"
-                        style="
-                            width: 70px;
-                            justify-content: center;
-                            font-size: 13px;
-                        "
-                        :bordered="false"
-                        size="small"
-                    >
-                        {{ item[1] }}
-                    </n-tag>
-                </n-space>
+                <div class="stat-row">
+                    <span class="stat-label">{{ item[0] }}</span>
+                    <span class="stat-value">{{ item[1] }}</span>
+                </div>
             </n-list-item>
         </n-list>
         <div class="mt-2 flex justify-between">
@@ -131,6 +108,36 @@ const getImgUrl = (rune: number) => {
 .itemClassSecond {
     width: 22px;
     height: 22px;
-    border-radius: 3px;
+    border-radius: var(--radius-xs);
+}
+
+.rune-box {
+    display: flex;
+    justify-content: space-between;
+    margin: 12px 0;
+    padding: 6px;
+    border: 1px dashed var(--border-strong);
+    border-radius: var(--radius-sm);
+    background: var(--surface-subtle);
+}
+
+.stat-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 8px;
+    border-radius: var(--radius-xs);
+    background: var(--surface-subtle);
+    font-size: var(--text-sm);
+}
+
+.stat-label {
+    color: var(--text-secondary);
+}
+
+.stat-value {
+    color: var(--text-primary);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
 }
 </style>
