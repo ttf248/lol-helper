@@ -3,11 +3,6 @@
 @tailwind components;
 @tailwind utilities;
 
-@font-face {
-    font-family: "DingTalk";
-    src: url("../assets/font/DingTalk JinBuTi.ttf");
-}
-
 :root {
     font-size: 16px;
 }
@@ -21,12 +16,10 @@ body,
     overflow: hidden;
 }
 
-::-webkit-scrollbar {
-    width: 0;
-}
-
 body {
-    font-family: DingTalk;
+    font-family: var(--font-sans);
+    color: var(--text-primary);
+    background: var(--app-bg);
     -webkit-user-select: none;
     min-width: 0;
 }
@@ -35,16 +28,17 @@ body {
     height: 100vh;
     width: 100vw;
     box-sizing: border-box;
-    padding: 10px;
+    padding: 10px 12px;
     position: relative;
     display: flex;
     flex-direction: column;
     min-height: 0;
     overflow: hidden;
+    gap: 8px;
 }
 
 .query-header {
-    flex: 0 0 40px;
+    flex: 0 0 48px;
     min-width: 0;
 }
 
@@ -57,8 +51,8 @@ body {
 }
 
 .query-profile {
-    flex: 0 0 254px;
-    width: 254px;
+    flex: 0 0 260px;
+    width: 260px;
     min-height: 0;
 }
 
@@ -103,47 +97,20 @@ body {
     overflow: hidden;
 }
 
-.avatarEffect {
-    animation: light 4s ease-in-out infinite;
-    transition: 0.5s;
-}
-
-@keyframes light {
-    0% {
-        box-shadow: 0 0 4px #ff6666;
-    }
-
-    25% {
-        box-shadow: 0 0 16px #18a058;
-    }
-
-    50% {
-        box-shadow: 0 0 4px #2080f0;
-    }
-
-    75% {
-        box-shadow: 0 0 16px #f0a020;
-    }
-
-    100% {
-        box-shadow: 0 0 4px #d03050;
-    }
-}
-
 .imgItem {
-    width: 25px;
-    height: 25px;
-    border-radius: 3px;
+    width: 24px;
+    height: 24px;
+    border-radius: var(--radius-xs);
     display: block;
 }
 
 .text-ss {
-    font-size: 13px;
-    line-height: 17px;
+    font-size: var(--text-base);
+    line-height: 18px;
 }
 
 .text-ss5 {
-    font-size: 15px;
+    font-size: var(--text-md);
     line-height: 20px;
 }
 
@@ -151,18 +118,18 @@ body {
     width: calc(100vw - 1rem);
     height: 18px;
     position: absolute;
-    top: 0px;
+    top: 0;
 }
 
 .scale-in-hor-left {
-    animation: scale-in-hor-left .8s cubic-bezier(0.250, 0.460, 0.450, 0.940) both;
+    animation: scale-in-hor-left 260ms ease-out both;
 }
 
 @keyframes scale-in-hor-left {
     0% {
         transform: scaleX(0);
         transform-origin: 0% 0%;
-        opacity: 1;
+        opacity: 0.6;
     }
     100% {
         transform: scaleX(1);
@@ -172,12 +139,12 @@ body {
 }
 
 .slideSum {
-    animation: slideSum-in-right .8s cubic-bezier(0.250, 0.460, 0.450, 0.940) both;
+    animation: slideSum-in-right 220ms ease-out both;
 }
 
 @keyframes slideSum-in-right {
     0% {
-        transform: translateX(150px);
+        transform: translateX(12px);
         opacity: 0;
     }
     100% {
@@ -186,9 +153,16 @@ body {
     }
 }
 
+@media (prefers-reduced-motion: reduce) {
+    .scale-in-hor-left,
+    .slideSum {
+        animation: none;
+    }
+}
+
 .champAvatarColorBlue {
-    background-color: #66B3FF;
+    background-color: var(--color-ally);
 }
 .champAvatarColorRed {
-    background-color: #ff6666;
+    background-color: var(--color-enemy);
 }

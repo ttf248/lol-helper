@@ -19,7 +19,7 @@ withDefaults(
 		/>
 		<div class="brand-copy">
 			<div class="brand-name">本地试验台</div>
-			<div class="brand-caption">LOCAL TEST LAB</div>
+			<div v-if="!compact" class="brand-caption">LOCAL TEST LAB</div>
 		</div>
 	</div>
 </template>
@@ -34,46 +34,38 @@ withDefaults(
 }
 
 .brand-mark {
-	width: 38px;
-	height: 38px;
+	width: 34px;
+	height: 34px;
 	flex: 0 0 auto;
 }
 
 .brand-copy {
 	display: flex;
 	flex-direction: column;
-	gap: 1px;
+	gap: 2px;
 	line-height: 1;
 }
 
 .brand-name {
-	color: #30343b;
-	font-size: 15px;
+	color: var(--text-primary);
+	font-size: 14px;
 	font-weight: 700;
-	letter-spacing: 0.04em;
+	letter-spacing: 0.02em;
 }
 
 .brand-caption {
-	color: #7b8491;
-	font-size: 8px;
-	font-weight: 700;
-	letter-spacing: 0.16em;
+	color: var(--text-muted);
+	font-size: 10px;
+	font-weight: 600;
+	letter-spacing: 0.12em;
 }
 
 .brand-lockup.compact .brand-mark {
-	width: 34px;
-	height: 34px;
+	width: 28px;
+	height: 28px;
 }
 
 .brand-lockup.compact .brand-name {
-	font-size: 14px;
-}
-
-.dark .brand-name {
-	color: #edf4ff;
-}
-
-.dark .brand-caption {
-	color: #a5b4c8;
+	font-size: 13px;
 }
 </style>

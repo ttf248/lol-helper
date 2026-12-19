@@ -3,11 +3,6 @@
 @tailwind components;
 @tailwind utilities;
 
-@font-face {
-	font-family: "DingTalk";
-	src: url("../assets/font/DingTalk JinBuTi.ttf");
-}
-
 :root {
 	font-size: 16px;
 }
@@ -21,12 +16,10 @@ body,
 	overflow: hidden;
 }
 
-::-webkit-scrollbar {
-	width: 0;
-}
-
 body {
-	font-family: DingTalk;
+	font-family: var(--font-sans);
+	color: var(--text-primary);
+	background: var(--app-bg);
 	-webkit-user-select: none;
 	min-width: 0;
 }
@@ -35,15 +28,16 @@ body {
 	height: 100vh;
 	width: 100vw;
 	box-sizing: border-box;
-	padding: 0.625rem;
+	padding: 10px 12px;
 	display: flex;
 	flex-direction: column;
 	min-height: 0;
 	overflow: hidden;
+	gap: 8px;
 }
 
 .recent-dashboard {
-	flex: 0 0 44px;
+	flex: 0 0 48px;
 	min-width: 0;
 }
 
@@ -57,20 +51,20 @@ body {
 }
 
 .text-ss {
-	font-size: 13px;
-	line-height: 16px;
+	font-size: var(--text-base);
+	line-height: 18px;
 }
 
 .text-ss5 {
-	font-size: 15px;
+	font-size: var(--text-md);
 	line-height: 20px;
 }
 
 .champAvatarColorBlue {
-	background-color: #66b3ff;
+	background-color: var(--color-ally);
 }
 .champAvatarColorRed {
-	background-color: #ff6666;
+	background-color: var(--color-enemy);
 }
 .dragDiv {
 	width: calc(100vw - 1rem);
@@ -79,6 +73,6 @@ body {
 	top: -8px;
 }
 .runeDivDash {
-	border-radius: 8px;
-	border: 1px dashed #dfdfdf;
+	border-radius: var(--radius-sm);
+	border: 1px dashed var(--border-strong);
 }

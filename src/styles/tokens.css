@@ -1,30 +1,143 @@
 :root {
-    --app-bg: #f3f5f8;
-    --surface-card: #ffffff;
-    --surface-subtle: #f8fafc;
-    --border-subtle: rgba(15, 23, 42, 0.08);
-    --text-primary: #111827;
-    --text-secondary: #4b5563;
-    --text-muted: #6b7280;
-    --color-win: #16a34a;
-    --color-loss: #dc2626;
-    --color-ally: #2563eb;
-    --color-enemy: #e11d48;
-    --color-accent: #d97706;
+  /* Typography */
+  --font-sans: "Inter", "Segoe UI Variable Text", "Microsoft YaHei UI", "PingFang SC", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-base: 13px;
+  --text-md: 14px;
+  --text-lg: 18px;
+  --text-xl: 24px;
+
+  /* Neutral surface hierarchy (Light) */
+  --app-bg: #eef1f5;
+  --surface-card: #ffffff;
+  --surface-elevated: #ffffff;
+  --surface-subtle: #f5f7fa;
+  --surface-hover: #edf2f7;
+
+  /* Borders */
+  --border-subtle: rgba(15, 23, 42, 0.08);
+  --border-strong: rgba(15, 23, 42, 0.14);
+
+  /* Text */
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+
+  /* Brand & semantics */
+  --color-brand: #0ea5e9;
+  --color-win: #16a34a;
+  --color-win-soft: rgba(22, 163, 74, 0.10);
+  --color-loss: #dc2626;
+  --color-loss-soft: rgba(220, 38, 38, 0.10);
+  --color-ally: #2563eb;
+  --color-ally-soft: rgba(37, 99, 235, 0.08);
+  --color-enemy: #e11d48;
+  --color-enemy-soft: rgba(225, 29, 72, 0.08);
+  --color-accent: #d97706;
+  --color-accent-soft: rgba(217, 119, 6, 0.12);
+  --color-party: #6366f1;
+  --color-party-soft: rgba(99, 102, 241, 0.10);
+  --color-neutral-soft: rgba(100, 116, 139, 0.10);
+
+  /* Radius & Elevation */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 0 0 1px var(--border-subtle);
+  --shadow-popover: 0 8px 24px rgba(15, 23, 42, 0.12);
+
+  /* Spacing */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+
+  /* Party group palette */
+  --party-1: #ea580c;
+  --party-2: #0d9488;
+  --party-3: #0284c7;
+  --party-4: #9333ea;
+  --party-5: #db2777;
+  --party-6: #ca8a04;
 }
+
 .dark {
-    --app-bg: #101216;
-    --surface-card: #181b21;
-    --surface-subtle: #20242c;
-    --border-subtle: rgba(255, 255, 255, 0.09);
-    --text-primary: #f3f4f6;
-    --text-secondary: #9ca3af;
-    --text-muted: #6b7280;
-    --color-win: #4ade80;
-    --color-loss: #f87171;
-    --color-ally: #60a5fa;
-    --color-enemy: #fb7185;
-    --color-accent: #fbbf24;
+  --app-bg: #0b0e14;
+  --surface-card: #131823;
+  --surface-elevated: #1a2232;
+  --surface-subtle: #182030;
+  --surface-hover: #212c42;
+
+  --border-subtle: rgba(148, 163, 184, 0.12);
+  --border-strong: rgba(148, 163, 184, 0.22);
+
+  --text-primary: #e2e8f0;
+  --text-secondary: #94a3b8;
+  --text-muted: #64748b;
+
+  --color-win: #4ade80;
+  --color-win-soft: rgba(74, 222, 128, 0.14);
+  --color-loss: #f87171;
+  --color-loss-soft: rgba(248, 113, 113, 0.14);
+  --color-ally: #60a5fa;
+  --color-ally-soft: rgba(96, 165, 250, 0.14);
+  --color-enemy: #fb7185;
+  --color-enemy-soft: rgba(251, 113, 133, 0.14);
+  --color-accent: #fbbf24;
+  --color-accent-soft: rgba(251, 191, 36, 0.16);
+  --color-party: #818cf8;
+  --color-party-soft: rgba(129, 140, 248, 0.16);
+  --color-neutral-soft: rgba(148, 163, 184, 0.12);
+
+  --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.35), 0 0 0 1px var(--border-subtle);
+  --shadow-popover: 0 10px 28px rgba(0, 0, 0, 0.5);
+
+  --party-1: #fb923c;
+  --party-2: #2dd4bf;
+  --party-3: #38bdf8;
+  --party-4: #c084fc;
+  --party-5: #f472b6;
+  --party-6: #facc15;
 }
-body { background: var(--app-bg); color: var(--text-primary); font-variant-numeric: tabular-nums; }
-.player-name, .summoner-name, [data-copyable] { user-select: text; }
+
+body {
+  background: var(--app-bg);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Thin translucent scrollbars across scrollable containers */
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--text-muted) 32%, transparent);
+  border-radius: 999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--text-muted) 56%, transparent);
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-ally);
+  outline-offset: 2px;
+}
+
+.player-name,
+.summoner-name,
+[data-copyable] {
+  user-select: text;
+}
