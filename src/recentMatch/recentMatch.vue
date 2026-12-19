@@ -50,7 +50,7 @@ import type { CurrentMatchProgress } from "@/recentMatch/utils/querySummoner";
 import RecentNetworkGraph from "@/recentMatch/components/recentNetworkGraph.vue";
 import { MATCH_HISTORY_ENDPOINT_LABELS } from "@/lcu/aboutMatch";
 
-import { runAnalysis } from "./utils/runAnalysis";
+import { createAnalysisSession } from "./utils/runAnalysis";
 import { historyTasks } from "@/shared/services/taskQueue";
 let controller = new AbortController();
 const querySummoner = new QuerySummoner();
@@ -279,6 +279,7 @@ const init = () => {
                 ...enemyList.value,
             ]);
             recentAnalysisLoading.value = true;
+            const session = createAnalysisSession(controller.signal);
             void loadRecentTeamAnalysis(
                 friendList.value,
                 enemyList.value,
@@ -295,7 +296,7 @@ const init = () => {
                             ? `${progress.completed}/${progress.total} 名玩家已完成战绩汇总。`
                             : `最近 ${HISTORY_PANEL_PREVIEW_COUNT} 场个人战绩已可查看；组队初筛使用当前模式最近5局（含当前），后台继续核验最新窗口。`,
                     });
-                }, Boolean(replay), controller.signal, runAnalysis,
+                }, Boolean(replay), controller.signal, session.run,
             )
                 .then((analysis) => {
                     if (version === generation) networkAnalysis.value = analysis;
@@ -314,6 +315,7 @@ const init = () => {
                     });
                 })
                 .finally(() => {
+                    session.close();
                     if (version === generation) recentAnalysisLoading.value = false;
                 });
         } catch (error) {

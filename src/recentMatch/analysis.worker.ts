@@ -1,3 +1,10 @@
-import { analyze, type AnalysisJob } from "@/shared/domain/party/analysisJob";
+import { analyze, unpackJob, type AnalysisJob, type packJob } from "@/shared/domain/party/analysisJob";
+import { buildHistoryEvidence } from "@/shared/domain/party/historyEvidence";
 
-self.onmessage = ({ data }: MessageEvent<AnalysisJob>) => self.postMessage(analyze(data));
+let previous: AnalysisJob | undefined;
+self.onmessage = ({ data }: MessageEvent<ReturnType<typeof packJob>>) => {
+  const job = unpackJob(data, previous);
+  buildHistoryEvidence(job.snapshots, previous?.snapshots);
+  previous = job;
+  self.postMessage(analyze(job));
+};

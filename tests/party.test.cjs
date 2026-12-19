@@ -1046,3 +1046,26 @@ test('older consecutive 2-game run for 3-stack still triggers consecutive relaxa
   const size3 = structures.find(s => s.members.length === 3);
   assert.ok(size3, 'older consecutive pair should satisfy consecutive relaxation');
 });
+
+test('worker delta preserves player-specific versions, removals, replacement and order', () => {
+  const {packJob, unpackJob} = createLoader()('src/shared/domain/party/analysisJob.ts');
+  const games = [fullGame(1),fullGame(2),fullGame(3)];
+  const original = {snapshots: new Map([['a',snapshot(games)]]),evidence:[new Map(),new Map()]};
+  const previous = unpackJob(structuredClone(packJob(original)));
+  const updated = {...original, snapshots: new Map([['a',snapshot([fullGame(3),games[0]])]])};
+  const delta = structuredClone(packJob(updated, original));
+  assert.equal(delta.evidence,undefined);
+  assert.equal(delta.snapshots[0].entries[1],1);
+  const result = unpackJob(delta,previous).snapshots.get('a').games;
+  assert.deepEqual([...result.keys()],[3,1]);
+  assert.equal(result.get(1),previous.snapshots.get('a').games.get(1));
+  assert.notEqual(result.get(3),previous.snapshots.get('a').games.get(3));
+});
+test('a cached replay game is not counted again as historical evidence', () => {
+  const team = [player(0),player(1)];
+  const games = [fullGame(99),fullGame(1)];
+  const snapshots = new Map(team.map(p=>[p.puuid,snapshot(games)]));
+  const current = analytics.buildCurrentMatchGame(team,[],420,99);
+  const groups = analytics.buildCurrentTeamPartyGroups(team,snapshots,current,new Map());
+  assert.ok(groups.every(g => g.historicalGames <= 1));
+});

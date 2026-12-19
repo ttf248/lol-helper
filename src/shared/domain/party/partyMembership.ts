@@ -15,6 +15,7 @@ export const buildPartyMembership = (
   const ordered = players.slice().sort((a, b) => a.puuid.localeCompare(b.puuid));
   const rosterKey = JSON.stringify(ordered.map(p => [p.puuid, p.summonerId, p.summonerName]));
   const result = new Map<string, number[]>();
+  const keys = new Map<number, string>();
   for (const game of games.values()) {
     let rosters = cache.get(game);
     if (!rosters) { rosters = new Map(); cache.set(game, rosters); }
@@ -32,15 +33,20 @@ export const buildPartyMembership = (
         for (let bits = mask; bits; bits = (bits - 1) & mask) {
           if (!(bits & (bits - 1))) continue;
           const members: string[] = [];
+          const cachedKey = keys.get(bits);
           let unique = true;
           for (let i = 0; i < found.length; i++) {
             if (!(bits & (1 << i))) continue;
             for (let j = 0; j < i; j++) {
               if ((bits & (1 << j)) && found[i] === found[j]) unique = false;
             }
-            members.push(ordered[i].puuid);
+            if (!cachedKey) members.push(ordered[i].puuid);
           }
-          if (unique) groups.push(members.sort().join("|"));
+          if (unique) {
+            const key = cachedKey ?? members.sort().join("|");
+            if (!cachedKey) keys.set(bits, key);
+            groups.push(key);
+          }
         }
       }
       rosters.set(rosterKey, groups);

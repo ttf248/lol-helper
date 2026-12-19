@@ -201,13 +201,7 @@ export const buildCurrentTeamPartyGroups = (
     }
   }
 
-  // 旧算法独立保留完整历史关系，避免近期窗口过滤掉远期但稳定的组合。
-  const legacyStructures = buildPartyGroupsStructure(team, snapshots, {
-    evidence: historicalEvidence,
-  });
-  const mergedStructures = new Map<string, StructuralPartyGroup>(
-    legacyStructures.map((group) => [partyGroupKey(group.members), group]),
-  );
+  if (currentGame.gameId > 0) historicalEvidence.delete(currentGame.gameId);
 
   // 新算法只看当前对局 + 每名玩家最近 4 场，并要求窗口内至少 3 次
   // 同队；requireWindowMembership 防止某一个人的历史替另一个人补证据。
@@ -225,10 +219,16 @@ export const buildCurrentTeamPartyGroups = (
     minimumGames: PARTY_RECENT_MIN_TEAM_GAMES,
     requiredGames: PARTY_RECENT_MIN_TEAM_GAMES,
   });
+  // 近期候选在含本局的历史快照上统一评分，其他组合保留独立历史门槛。
+  const candidateKeys = new Set(recentStructures.map(group => partyGroupKey(group.members)));
+  const mergedStructures = new Map<string, StructuralPartyGroup>();
+  const combinationsCount = 2 ** team.length - team.length - 1;
+  if (candidateKeys.size < combinationsCount) {
+    for (const group of buildPartyGroupsStructure(team, snapshots, {
+      evidence: historicalEvidence, excludedGroupKeys: candidateKeys,
+    })) mergedStructures.set(partyGroupKey(group.members), group);
+  }
   if (recentStructures.length > 0) {
-    const candidateKeys = new Set(
-      recentStructures.map((group) => partyGroupKey(group.members)),
-    );
     const historicalSnapshots = appendCurrentMatchToSnapshots(
       snapshots,
       team,

@@ -52,6 +52,7 @@ interface PartyGroupStructureOptions {
   evidence?: Map<number, NormalizedHistoryGame>;
   /** 只计算已经通过最近窗口初筛的成员集合。 */
   allowedGroupKeys?: ReadonlySet<string>;
+  excludedGroupKeys?: ReadonlySet<string>;
   /** 结构至少需要多少场；默认沿用人数门槛。 */
   minimumGames?: number;
   /** 写入结果的门槛，当前对局初筛固定为 3。 */
@@ -161,6 +162,7 @@ export const buildPartyGroupsStructure = (
     options.precomputedPairCounts ?? countsFromMembership(players, memberships);
   for (let size = 2; size <= players.length; size++) {
     for (const group of combinations(players, size)) {
+      if (options.excludedGroupKeys?.has(partyGroupKey(group))) continue;
       if (
         options.allowedGroupKeys &&
         !options.allowedGroupKeys.has(partyGroupKey(group))
