@@ -9,7 +9,7 @@ import { historyGameQuality, mergeHistoryGames } from "@/recentMatch/utils/histo
 import { cacheHistory, cacheModeration, getCachedHistory, getCachedModeration } from "@/recentMatch/utils/databaseCache";
 import { quickMatchToGame } from "./playerAndPartyStats";
 import { readLocalSumInfo } from "@/utils/localSumInfo";
-import { canRefreshModeration } from "@/main/utils/request";
+import { canRefreshModeration } from "@/shared/services/http";
 import BlackList from "@/main/views/record/blackList";
 
 export const HISTORY_CONCURRENCY = 5;

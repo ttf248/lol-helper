@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { NPopover } from "naive-ui";
-import { RecentMatchWindow } from "@/background/utils/creatWindow";
+import { openPanoramaPanel } from "@/shared/services/windowBridge";
 
 defineProps<{
   titleList: string[];
@@ -47,7 +47,7 @@ const metrics = ["输出", "承伤", "经济", "视野", "补刀"];
           v-if="gameId"
           type="button"
           class="panorama-btn"
-          @click="RecentMatchWindow.ensure(gameId)"
+          @click="openPanoramaPanel(gameId)"
         >
           全景分析视角 ↗
         </button>

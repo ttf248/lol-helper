@@ -16,10 +16,10 @@ import {
 	Refresh,
 } from "@vicons/tabler";
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
-import { readConfigSetting, saveConfigSetting } from "@/background/utils/config";
+import { readConfigSetting, saveConfigSetting } from "@/shared/services/config";
 import { queryGameType } from "@/lcu/utils";
 import type { TeamWinRateSummary } from "@/shared/domain/teamMetrics";
-import { ConfigSettingTypes } from "@/background/types";
+import type { ConfigSettingTypes } from "@/shared/types/config";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import BrandLockup from "@/components/BrandLockup.vue";
 import { RecentMatchLoadingState } from "@/recentMatch/utils/queryTypes";

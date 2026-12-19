@@ -22,7 +22,7 @@ const MatchContent = defineAsyncComponent(
     () => import("@/queryMatch/common/matchContent.vue"),
 );
 import MatchDetails from "@/queryMatch/utils/matchDetails";
-import { ParticipantsInfo } from "@/queryMatch/utils/MatchDetail";
+import type { ParticipantsInfo } from "@/shared/types/match";
 import { NDrawer, NResult, NSkeleton, NButton, NSpin } from "naive-ui";
 import { replayRoster, resolvePanelRoster } from "./utils/panel";
 import { computeTeamSummary } from "@/shared/domain/teamMetrics";
@@ -32,7 +32,7 @@ import { getCachedSessionByLcuGameId, getCachedGameDetail, type CachedSessionPla
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import ChampInfo from "@/recentMatch/components/champInfo.vue";
-import { requestFetch } from "@/main/utils/request.ts";
+import { requestFetch } from "@/shared/services/http";
 import {
     cacheChampionDetail,
     getCachedChampionDetail,

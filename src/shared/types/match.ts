@@ -1,0 +1,16 @@
+export type {
+  MatchItem,
+  MaxValueList,
+  SumDetail,
+  ParticipantIdentity,
+  SumPlatInfo,
+  Stat,
+  Participant,
+  GameDetailedInfo,
+  SummonerDetailInfo,
+  ParticipantsInfo,
+  MatchHistoryTypes,
+  MaxMatchData,
+  PropertiesToCompareTypes,
+  ShowDataTypes,
+} from "@/queryMatch/utils/MatchDetail";

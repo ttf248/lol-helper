@@ -14,24 +14,8 @@ import BrandLockup from "@/components/BrandLockup.vue";
 import { lcuStatus } from "@/utils/lcuStatus";
 import { assetUrl } from "@/utils/assetUrl";
 import { MATCH_MODES, type MatchModeKey } from "@/recentMatch/utils/matchMode";
+import { debounce } from "@/shared/utils/debounce";
 const Setting = defineAsyncComponent(() => import("@/main/common/setting.vue"));
-
-// 与 lodash.debounce 同语义：N 毫秒内的多次调用合并为最后一次。
-// 项目里没有其他文件用 lodash sub-import，引入一个工具包会带来类型依赖；
-// 搜索框只在一个地方使用，手写 10 行更轻。
-const debounce = <Args extends unknown[]>(
-  fn: (...args: Args) => void,
-  ms: number,
-): ((...args: Args) => void) => {
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  return (...args: Args) => {
-    if (timer !== null) clearTimeout(timer);
-    timer = setTimeout(() => {
-      timer = null;
-      fn(...args);
-    }, ms);
-  };
-};
 
 const matchStore = useMatchStore()
 const inputVal = ref('')
