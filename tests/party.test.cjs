@@ -1069,3 +1069,15 @@ test('a cached replay game is not counted again as historical evidence', () => {
   const groups = analytics.buildCurrentTeamPartyGroups(team,snapshots,current,new Map());
   assert.ok(groups.every(g => g.historicalGames <= 1));
 });
+
+test('team hydration does not rewrite unchanged historical rows', async () => {
+  const old = Array.from({length:500},(_,i)=>fullGame(i+1,1000000000000+i));
+  const writes = [];
+  const api = makeAnalytics({
+    '@/lcu/aboutMatch': { queryMatchHistoryWithSource: async () => ({games:[fullGame(501)]}) },
+    '@/shared/services/db/databaseCache': {cacheHistory: async request => writes.push(request.games)},
+  });
+  const updated = await api.hydratePlayerQueueHistory(player(0),'ranked',old);
+  assert.equal(updated.games.length,500);
+  assert.deepEqual(writes.map(games=>games.map(g=>g.gameId)),[[501]]);
+});

@@ -186,14 +186,17 @@ export const hydratePlayerQueueHistory = (
     ), signal);
     signal?.throwIfAborted();
     const games = synced.games;
-    if (games.length > 0) {
+    // mergeHistoryGames 保留旧记录的对象引用。只持久化这次请求实际提供并胜出的版本。
+    const cached = new Set(existingGames);
+    const changed = games.filter(game => !cached.has(game));
+    if (changed.length > 0) {
       await cacheHistory({
         puuid: player.puuid,
         summonerId: player.summonerId,
         summonerName: player.summonerName,
         modeKey,
         source: synced.source,
-        games,
+        games: changed,
       });
     }
     const result: QueueHydrationResult = {

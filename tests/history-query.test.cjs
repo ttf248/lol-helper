@@ -213,3 +213,36 @@ test('batch applies a per-player cap, shares games and seeds team history', asyn
   assert.deepEqual(team,a);
   assert.deepEqual(calls,['get_cached_roster_history']);
 });
+
+test('parallel identical history writes share work while a roster upgrade waits its turn', async () => {
+  const gate = deferred(), sizes = [];
+  const db = loadDatabase(async (_, {request}) => {
+    sizes.push(request.games[0].participants.length);
+    await gate.promise;
+    return 1;
+  });
+  const full = game(1);
+  const write = games => db.cacheHistory({puuid:'self',modeKey:'ranked',source:'qa',games});
+  const partial = [{...full, participants:full.participants.slice(0,1)}];
+  const a = write(partial), b = write(partial), c = write([full]);
+  assert.equal(a,b);
+  assert.deepEqual(sizes,[1]);
+  gate.resolve();
+  assert.deepEqual(await Promise.all([a,b,c]),[true,true,true]);
+  assert.deepEqual(sizes,[1,10]);
+});
+
+test('a queued write from a discarded database session cannot reach the new connection', async () => {
+  const gate = deferred(), ids = [];
+  const db = loadDatabase(async (_, {request}) => {
+    ids.push(request.games[0].gameId);
+    await gate.promise;
+  });
+  const write = id => db.cacheHistory({puuid:'self',modeKey:'ranked',source:'qa',games:[game(id)]});
+  const first = write(1), old = write(2);
+  db.resetDatabaseCache('database-reconnected');
+  const latest = write(3);
+  gate.resolve();
+  assert.deepEqual(await Promise.all([first,old,latest]),[true,false,true]);
+  assert.deepEqual(ids,[1,3]);
+});

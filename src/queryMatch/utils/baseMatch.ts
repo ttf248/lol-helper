@@ -50,15 +50,6 @@ export interface ProcessedMatchHistory {
     totalCount: number | null;
 }
 
-// 分页和模式筛选共享最近服务器窗口。短 TTL 内翻页/切换模式不应重复
-// 请求相同的服务器窗口，也不应重复把同一批数据写入 PostgreSQL。
-
-// 记录上次写入 PG 的内容指纹。同 PUUID + modeKey 在两次同步之间 gameId
-// 列表未变化时跳过 cacheHistory 调用，省掉 IPC + UPSERT 往返。写入完成后
-// 只在源数据出现新 gameId 时才更新。
-const lastWriteFingerprint = new Lru<string, string>(256);
-const cacheWriteInFlight = new Map<string, Promise<boolean>>();
-
 export type HistoryCacheSyncProgress = HistoryCacheSyncStatus;
 
 export interface HistoryCacheSyncResult extends HistoryCacheSyncStatus {}
@@ -124,65 +115,10 @@ export default class BaseMatch {
         }
         const writes = Array.from(gamesByMode.entries()).map(
             ([modeKey, modeGames]) => {
-                // 同 (puuid, modeKey) 上次同步的 gameId 列表未变化就跳过：
-                // 服务器窗口在短 TTL 内反复复用，内容没变，写 PG 也
-                // 是同一条 ON CONFLICT UPDATE，完全是浪费。出现新 gameId
-                // 或 server games 比上次少（被动裁剪）才重新写入。
-                const sortedIds = modeGames
-                    .map((game) => game.gameId)
-                    .sort((a, b) => a - b);
-                const fingerprint = sortedIds.join(",");
-                const cacheKey = `${puuid}|${modeKey}`;
-                if (lastWriteFingerprint.get(cacheKey) === fingerprint) {
-                    return Promise.resolve(true);
-                }
-
-                const previousWrite = cacheWriteInFlight.get(cacheKey);
-                if (previousWrite) {
-                    return previousWrite.then(async (succeeded) => {
-                        // 同一 fingerprint 的并发写入可以复用；如果是
-                        // 另一页刚好在写，则当前页仍必须继续落库。
-                        if (
-                            succeeded &&
-                            lastWriteFingerprint.get(cacheKey) === fingerprint
-                        ) {
-                            return true;
-                        }
-                        const retrySucceeded = await cacheHistory({
-                            puuid,
-                            summonerId: this.summonerIds.get(puuid),
-                            summonerName,
-                            modeKey,
-                            source,
-                            games: modeGames,
-                        });
-                        if (retrySucceeded) {
-                            lastWriteFingerprint.set(cacheKey, fingerprint);
-                        }
-                        return retrySucceeded;
-                    });
-                }
-
-                let write: Promise<boolean>;
-                write = cacheHistory({
-                    puuid,
-                    summonerId: this.summonerIds.get(puuid),
-                    summonerName,
-                    modeKey,
-                    source,
-                    games: modeGames,
-                }).then((succeeded) => {
-                    if (succeeded) {
-                        lastWriteFingerprint.set(cacheKey, fingerprint);
-                    }
-                    return succeeded;
-                }).finally(() => {
-                    if (cacheWriteInFlight.get(cacheKey) === write) {
-                        cacheWriteInFlight.delete(cacheKey);
-                    }
+                return cacheHistory({
+                    puuid, modeKey, source, summonerName,
+                    summonerId: this.summonerIds.get(puuid), games: modeGames,
                 });
-                cacheWriteInFlight.set(cacheKey, write);
-                return write;
             },
         );
 
@@ -403,6 +339,7 @@ export default class BaseMatch {
                 queryMatchHistoryFullWithSource(puuid, pageIndex * pageSize, (pageIndex + 1) * pageSize),
             );
 
+            if (!shouldContinue()) return cancelled();
             if (pageResult === null) {
                 return emit(
                     "error",
@@ -451,33 +388,12 @@ export default class BaseMatch {
                 );
             const pageAlreadyCached =
                 pageGames.every((game) => cachedCompleteGameIds.has(game.gameId));
-            if (pageAlreadyCached) {
-                // 非强制同步是增量同步：接口按时间倒序返回，当前页全部命中
-                // 本地“完整”缓存，说明从这一页开始没有新增或不完整数据需要回填。
-                // 旧逻辑要求缓存数量先达到 500 场，导致只有 189 场历史的账号
-                // 每次启动都要重复扫描到末尾（通常约 10 页）。
-                //
-                // 强制刷新仍继续扫描整个窗口，用于用户主动修复可能过期/损坏的
-                // 本地数据；普通启动则在首个命中页及时结束。
-                if (!options?.forceRefresh) {
-                    return emit(
-                        "complete",
-                        "当前历史战绩已全部缓存到数据库",
-                        `第 ${currentPage} 页已全部命中完整缓存，共缓存 ${cachedGameIds.size} 场；无需继续请求更早历史。`,
-                    );
-                }
-
-                if (
-                    pageResult.games.length < pageSize ||
-                    (totalPages !== null && currentPage >= totalPages)
-                ) {
-                    return emit(
-                        "complete",
-                        "当前历史战绩已全部缓存到数据库",
-                        `历史接口已到末尾或已覆盖全部记录，共缓存 ${cachedGameIds.size} 场。`,
-                    );
-                }
-                continue;
+            if (pageAlreadyCached && !options?.forceRefresh) {
+                return emit(
+                    "complete",
+                    "已同步至本地完整缓存",
+                    `第 ${currentPage} 页已命中完整缓存，更早战绩按需读取。`,
+                );
             }
 
             const writeSucceeded = await this.cacheNormalizedGames(
@@ -600,7 +516,7 @@ export default class BaseMatch {
             ).values(),
         );
 
-        // 写入本地缓存（fingerprint 跳过仍生效）
+        // 请求相同的并发写入由历史仓库合并。
         const writeSucceeded = await this.cacheNormalizedGames(
             puuid,
             pageGames,

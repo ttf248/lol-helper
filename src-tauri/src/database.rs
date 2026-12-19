@@ -351,12 +351,26 @@ mod tests {
             "games": (1..=4).map(|id| serde_json::json!({
                 "gameId":id, "gameCreation":id, "queueId":420, "modeKey":"ranked","source":"qa",
                 "participants": (["qa-a","qa-b"]).iter().take(if id == 4 {1} else {2}).map(|p|
-                    serde_json::json!({"puuid":p,"teamId":100,"championId":1,"position":"TOP",
+                    serde_json::json!({"puuid":p,"summonerName":"Original","summonerId":123,"teamId":100,"championId":1,"position":"TOP",
                         "kills":1,"deaths":2,"assists":3,"win":true})
                 ).collect::<Vec<_>>()
             })).collect::<Vec<_>>()
         })).unwrap();
-        db.cache_history(request).await.unwrap();
+        db.cache_history(request.clone()).await.unwrap();
+        let mut partial = request;
+        partial.games.truncate(1);
+        partial.games[0].queue_id = 0;
+        partial.games[0].mode_key = "other".into();
+        partial.games[0].game_creation = 0;
+        partial.games[0].participants[0].summoner_id = Some(0);
+        partial.games[0].participants[0].summoner_name = Some("   ".into());
+        db.cache_history(partial).await.unwrap();
+        let original = db.cached_history(CachedHistoryQuery {
+            puuid: "qa-a".into(), mode_key: Some("ranked".into()), queue_id: Some(420), offset: 3, limit: 1,
+        }).await.unwrap();
+        assert_eq!(original[0].game_creation, 1);
+        assert_eq!(original[0].participants[0].summoner_id, Some(123));
+        assert_eq!(original[0].participants[0].summoner_name.as_deref(), Some("Original"));
         let games = db.cached_roster_history(CachedTeamHistoryQuery {
             puuids: vec!["qa-a".into(), "qa-b".into()], mode_key: Some("ranked".into()), limit: 2,
         }).await.unwrap();

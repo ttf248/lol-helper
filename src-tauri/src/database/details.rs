@@ -5,7 +5,7 @@ impl DatabaseState {
     pub async fn cache_game_detail(
         &self,
         request: CacheGameDetailRequest,
-    ) -> Result<i64, String> {
+    ) -> Result<(i64, std::collections::BTreeSet<String>), String> {
         let started = std::time::Instant::now();
         let game_id = number_value(&request.detail, "gameId")
             .or_else(|| {
@@ -95,8 +95,8 @@ impl DatabaseState {
                     WHERE p.puuid IS NOT NULL AND p.puuid <> ''
                     ORDER BY p.puuid, p."summonerId" NULLS LAST
                     ON CONFLICT(puuid) DO UPDATE SET
-                        summoner_id = COALESCE(EXCLUDED.summoner_id, match_players.summoner_id),
-                        summoner_name = COALESCE(EXCLUDED.summoner_name, match_players.summoner_name),
+                        summoner_id = CASE WHEN EXCLUDED.summoner_id > 0 THEN EXCLUDED.summoner_id ELSE match_players.summoner_id END,
+                        summoner_name = COALESCE(NULLIF(BTRIM(EXCLUDED.summoner_name), ''), match_players.summoner_name),
                         updated_at = NOW()
                     "#,
                     &[&participant_payload],
@@ -292,8 +292,8 @@ impl DatabaseState {
                     )
                     WHERE p.puuid IS NOT NULL AND p.puuid <> ''
                     ON CONFLICT(game_id, puuid) DO UPDATE SET
-                        summoner_id = COALESCE(EXCLUDED.summoner_id, match_participants.summoner_id),
-                        summoner_name = COALESCE(NULLIF(EXCLUDED.summoner_name, ''), match_participants.summoner_name),
+                        summoner_id = CASE WHEN EXCLUDED.summoner_id > 0 THEN EXCLUDED.summoner_id ELSE match_participants.summoner_id END,
+                        summoner_name = COALESCE(NULLIF(BTRIM(EXCLUDED.summoner_name), ''), match_participants.summoner_name),
                         team_id = CASE WHEN EXCLUDED.team_id > 0 THEN EXCLUDED.team_id ELSE match_participants.team_id END,
                         champion_id = CASE WHEN EXCLUDED.champion_id > 0 THEN EXCLUDED.champion_id ELSE match_participants.champion_id END,
                         position = CASE
@@ -367,7 +367,10 @@ impl DatabaseState {
             duration_ms = started.elapsed().as_millis() as u64,
             "缓存对局详情已写入"
         );
-        Ok(game_id)
+        let players = participant_rows.iter()
+            .filter_map(|p| p.get("puuid")?.as_str().map(str::to_owned))
+            .collect();
+        Ok((game_id, players))
     }
 
     pub async fn get_cached_game_detail(

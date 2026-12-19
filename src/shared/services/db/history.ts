@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { NormalizedHistoryGame } from "@/shared/domain/history/analysisHistory";
 import { MatchModeKey } from "@/shared/domain/matchMode";
 import { logger } from "@/utils/logger";
-import { HISTORY_TTL_MS, historyCache, teamHistoryCache, databaseCacheRevision, shareDatabaseRead, isFresh, historyCacheKey, teamHistoryCacheKey, invalidateHistory } from "./cacheCoordinator";
+import { HISTORY_TTL_MS, historyCache, teamHistoryCache, databaseEpoch, databaseCacheRevision, shareDatabaseRead, isFresh, historyCacheKey, teamHistoryCacheKey, invalidateHistory } from "./cacheCoordinator";
 
 export interface CachedHistoryQuery {
   puuid: string;
@@ -214,14 +214,33 @@ export const getCachedHistoryPage = async (
   return games;
 };
 
-export const cacheHistory = async (request: {
+interface HistoryWrite {
   puuid: string;
   summonerId?: number;
   summonerName?: string;
   modeKey: MatchModeKey;
   source: string;
   games: NormalizedHistoryGame[];
-}): Promise<boolean> => {
+}
+
+const pending = new Map<string, { content: string; result: Promise<boolean> }>();
+
+/** 同玩家同模式串行写入。仅相邻且完整内容相同的在途请求复用结果，补全阵容不能按 ID 跳过。 */
+export function cacheHistory(request: HistoryWrite): Promise<boolean> {
+  const epoch = databaseEpoch;
+  const key = JSON.stringify([epoch, request.puuid, request.modeKey]);
+  const content = JSON.stringify(request);
+  const previous = pending.get(key);
+  if (previous?.content === content) return previous.result;
+  const result = (previous ? previous.result.then(() => epoch === databaseEpoch ? persistHistory(request) : false) : persistHistory(request))
+    .finally(() => {
+      if (pending.get(key)?.result === result) pending.delete(key);
+    });
+  pending.set(key, {content, result});
+  return result;
+}
+
+async function persistHistory(request: HistoryWrite): Promise<boolean> {
   const startedAt = Date.now();
   const payload = {
     puuid: request.puuid,

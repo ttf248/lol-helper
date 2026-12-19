@@ -44,6 +44,7 @@ export const historyAnalysisCache = new Lru<
 
 // 写入后递增版本，防止旧查询完成时把失效数据重新放入缓存。
 export let databaseCacheRevision = 0;
+export let databaseEpoch = 0;
 export const getDatabaseCacheRevision = () => databaseCacheRevision;
 const databaseReadsInFlight = new Map<string, Promise<unknown>>();
 export const shareDatabaseRead = <T>(key: string, read: () => Promise<T>): Promise<T> => {
@@ -154,6 +155,7 @@ export const playerSummaryCacheKey = (puuid: string, modeKey?: MatchModeKey | nu
  */
 export const resetDatabaseCache = (reason?: string) => {
   databaseCacheRevision += 1;
+  databaseEpoch++;
   const before = {
     summary: summaryCache.current !== null ? 1 : 0,
     player_summary: playerSummaryCache.size,

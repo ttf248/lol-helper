@@ -1,12 +1,12 @@
 use super::*;
 use tauri::Emitter;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::AtomicU64;
 
 static HISTORY_REVISION: AtomicU64 = AtomicU64::new(0);
-fn notify_history(app: &tauri::AppHandle, players: Option<std::collections::BTreeSet<String>>) {
+fn notify_history(app: &tauri::AppHandle, players: Option<std::collections::BTreeSet<String>>, detail: Option<i64>) {
     let revision = HISTORY_REVISION.fetch_add(1, Ordering::Relaxed) + 1;
     if let Err(error) = app.emit("history_changed", serde_json::json!({
-        "revision": revision, "players": players
+        "revision": revision, "players": players, "detail": detail
     })) {
         tracing::warn!(%error, "history notification failed");
     }
@@ -29,7 +29,7 @@ pub async fn cache_match_history(
         .chain(request.games.iter().flat_map(|game| game.participants.iter().map(|p| p.puuid.clone())))
         .collect();
     let count = state.cache_history(request).await?;
-    notify_history(&app, Some(players));
+    notify_history(&app, Some(players), None);
     Ok(count)
 }
 
@@ -106,10 +106,13 @@ pub async fn get_cached_summoner_by_id(
 
 #[tauri::command]
 pub async fn cache_game_detail(
+    app: tauri::AppHandle,
     state: tauri::State<'_, DatabaseState>,
     request: CacheGameDetailRequest,
 ) -> Result<i64, String> {
-    state.cache_game_detail(request).await
+    let (id, players) = state.cache_game_detail(request).await?;
+    notify_history(&app, Some(players), Some(id));
+    Ok(id)
 }
 
 #[tauri::command]
@@ -122,10 +125,15 @@ pub async fn get_cached_game_detail(
 
 #[tauri::command]
 pub async fn cache_game_session(
+    app: tauri::AppHandle,
     state: tauri::State<'_, DatabaseState>,
     request: CacheGameSessionRequest,
 ) -> Result<i64, String> {
-    state.cache_game_session(request).await
+    let id = state.cache_game_session(request).await?;
+    if let Err(error) = app.emit("session_changed", id) {
+        tracing::warn!(%error, "session notification failed");
+    }
+    Ok(id)
 }
 
 #[tauri::command]
@@ -189,7 +197,7 @@ pub async fn reconnect_database(
     state: tauri::State<'_, DatabaseState>,
 ) -> Result<DatabaseStatus, String> {
     let status = state.replace_pool(DatabaseState::configured()).await?;
-    if status.available { notify_history(&app, None); }
+    if status.available { notify_history(&app, None, None); }
     Ok(status)
 }
 #[tauri::command]

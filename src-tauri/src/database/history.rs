@@ -117,9 +117,9 @@ impl DatabaseState {
                         game_id, queue_id, mode_key, game_creation, source, NOW()
                     FROM game_rows
                     ON CONFLICT(game_id) DO UPDATE SET
-                        queue_id = EXCLUDED.queue_id,
-                        mode_key = EXCLUDED.mode_key,
-                        game_creation = EXCLUDED.game_creation,
+                        queue_id = CASE WHEN EXCLUDED.queue_id > 0 THEN EXCLUDED.queue_id ELSE matches.queue_id END,
+                        mode_key = CASE WHEN EXCLUDED.queue_id > 0 THEN EXCLUDED.mode_key ELSE matches.mode_key END,
+                        game_creation = CASE WHEN EXCLUDED.game_creation > 0 THEN EXCLUDED.game_creation ELSE matches.game_creation END,
                         source = EXCLUDED.source,
                         fetched_at = NOW()
                     RETURNING game_id
@@ -146,8 +146,8 @@ impl DatabaseState {
                 JOIN upsert_matches
                     ON upsert_matches.game_id = participant_rows.game_id
                 ON CONFLICT(game_id, puuid) DO UPDATE SET
-                    summoner_id = COALESCE(EXCLUDED.summoner_id, match_participants.summoner_id),
-                    summoner_name = COALESCE(NULLIF(EXCLUDED.summoner_name, ''), match_participants.summoner_name),
+                    summoner_id = CASE WHEN EXCLUDED.summoner_id > 0 THEN EXCLUDED.summoner_id ELSE match_participants.summoner_id END,
+                    summoner_name = COALESCE(NULLIF(BTRIM(EXCLUDED.summoner_name), ''), match_participants.summoner_name),
                     team_id = CASE WHEN EXCLUDED.team_id > 0 THEN EXCLUDED.team_id ELSE match_participants.team_id END,
                     champion_id = CASE WHEN EXCLUDED.champion_id > 0 THEN EXCLUDED.champion_id ELSE match_participants.champion_id END,
                     position = CASE
