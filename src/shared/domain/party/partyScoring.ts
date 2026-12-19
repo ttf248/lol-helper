@@ -21,7 +21,22 @@ export function indexObservations(players: RecentSumInfo[], games: NormalizedHis
       });
       return { game, present, strong, blue, red, complete: historyGameQuality(game) === "complete" };
     });
-  return { bits, timeline };
+  return { bits, timeline, summaries: new WeakMap<PartyEvidence[], ReturnType<typeof summarizeEvidence>>() };
+}
+
+function summarizeEvidence(evidence: PartyEvidence[], now: number) {
+  const historical = evidence.filter((item) => !item.isCurrentMatch);
+  const ids = new Set(historical.map((item) => item.gameId));
+  let latestGameAt = 0;
+  let weightedGames = 0;
+  let recentGames = 0;
+  const recentCutoff = now - 30 * DAY_MS;
+  for (const item of historical) {
+    if (item.gameCreation > latestGameAt) latestGameAt = item.gameCreation;
+    weightedGames += 2 ** (-Math.max(0, (now - item.gameCreation) / DAY_MS) / 30);
+    if (item.gameCreation >= recentCutoff) recentGames += 1;
+  }
+  return { now, historical, ids, latestGameAt, weightedGames, recentGames, recentCutoff };
 }
 
 /** 封顶证据场数随组合规模缩放：size=2 需 ≥4，size=5 需 ≥10。 */
@@ -49,18 +64,13 @@ export const scorePartyEvidence = (
   minMemberFrequency?: number,
   index = indexObservations(members, observedGames),
 ) => {
-  const historical = evidence.filter((item) => !item.isCurrentMatch);
-  const ids = new Set(historical.map((item) => item.gameId));
   const mask = members.reduce((value, p) => value | index.bits.get(p.puuid)!, 0);
-  let latestGameAt = 0;
-  let weightedGames = 0;
-  let recentGames = 0;
-  const recentCutoff = now - 30 * DAY_MS;
-  for (const item of historical) {
-    if (item.gameCreation > latestGameAt) latestGameAt = item.gameCreation;
-    weightedGames += 2 ** (-Math.max(0, (now - item.gameCreation) / DAY_MS) / 30);
-    if (item.gameCreation >= recentCutoff) recentGames += 1;
+  let summary = index.summaries.get(evidence);
+  if (!summary || summary.now !== now) {
+    summary = summarizeEvidence(evidence, now);
+    index.summaries.set(evidence, summary);
   }
+  const { historical, ids, latestGameAt, weightedGames, recentGames, recentCutoff } = summary;
   const age = latestGameAt ? Math.max(0, (now - latestGameAt) / DAY_MS) : Infinity;
   const decay = 2 ** (-age / 30);
   let opposedGames = 0;

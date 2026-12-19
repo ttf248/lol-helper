@@ -195,45 +195,53 @@ export const participantToRecentPlayer = (
   matchList: [],
 });
 
+// 每局只解析一次双方阵容。双方胜场独立记录，允许历史记录缺失胜负。
+export const buildRosterMatchups = (
+  friends: RecentSumInfo[],
+  enemies: RecentSumInfo[],
+  snapshots: Map<string, PlayerHistorySnapshot>,
+  moderation: Map<string, PlayerModerationInfo>,
+) => {
+  const players = [...friends, ...enemies];
+  const rows = players.map((): OpponentMatchupStats[] => []);
+  const pairs = friends.map(() => enemies.map(() => ({ games: 0, wins: 0, opponentWins: 0 })));
+  for (const game of buildHistoryEvidence(snapshots).values()) {
+    const participants = players.map(player => findPlayerParticipant(game, player));
+    for (let i = 0; i < friends.length; i++) {
+      const left = participants[i];
+      if (!left || left.teamId <= 0) continue;
+      for (let j = 0; j < enemies.length; j++) {
+        const right = participants[friends.length + j];
+        if (!right || right.teamId <= 0 || left.teamId === right.teamId) continue;
+        const pair = pairs[i][j];
+        pair.games++;
+        if (left.win) pair.wins++;
+        if (right.win) pair.opponentWins++;
+      }
+    }
+  }
+  pairs.forEach((row, i) => row.forEach(({ games, wins, opponentWins }, j) => {
+    if (!games) return;
+    rows[i].push({
+      opponent: toPartyMember(enemies[j], moderation), games, wins, opponentWins,
+      winRate: roundRate(wins, games) ?? 0,
+    });
+    rows[friends.length + j].push({
+      opponent: toPartyMember(friends[i], moderation), games, wins: opponentWins, opponentWins: wins,
+      winRate: roundRate(opponentWins, games) ?? 0,
+    });
+  }));
+  return new Map(players.map((player, i) => [
+    player, rows[i].sort((a, b) => b.games - a.games || b.winRate - a.winRate),
+  ] as const));
+};
+
 export const buildOpponentStats = (
   player: RecentSumInfo,
   opponents: RecentSumInfo[],
   snapshots: Map<string, PlayerHistorySnapshot>,
   moderationMap: Map<string, PlayerModerationInfo>,
-): OpponentMatchupStats[] => {
-  const evidence = buildHistoryEvidence(snapshots);
-
-  const ownGames: {game: NormalizedHistoryGame; ownParticipant: NormalizedHistoryParticipant}[] = [];
-  for (const game of evidence.values()) {
-    const ownParticipant = findPlayerParticipant(game, player);
-    if (ownParticipant && ownParticipant.teamId > 0) ownGames.push({ game, ownParticipant });
-  }
-  return opponents
-    .map((opponent) => {
-      let games = 0;
-      let wins = 0;
-      let opponentWins = 0;
-      for (const { game, ownParticipant } of ownGames) {
-        const opponentParticipant = findPlayerParticipant(game, opponent);
-        if (!opponentParticipant) continue;
-        if (ownParticipant === opponentParticipant || ownParticipant.teamId <= 0 || opponentParticipant.teamId <= 0) continue;
-        if (ownParticipant.teamId === opponentParticipant.teamId) continue;
-        games += 1;
-        wins += ownParticipant.win ? 1 : 0;
-        opponentWins += opponentParticipant.win ? 1 : 0;
-      }
-      if (games === 0) return null;
-      return {
-        opponent: toPartyMember(opponent, moderationMap),
-        games,
-        wins,
-        opponentWins,
-        winRate: roundRate(wins, games) ?? 0,
-      };
-    })
-    .filter((item): item is OpponentMatchupStats => item !== null)
-    .sort((left, right) => right.games - left.games || right.winRate - left.winRate);
-};
+) => buildRosterMatchups([player], opponents, snapshots, moderationMap).get(player) ?? [];
 
 export const buildTeammateSynergy = (
   player: RecentSumInfo,

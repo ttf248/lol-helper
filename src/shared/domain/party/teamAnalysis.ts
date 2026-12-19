@@ -2,7 +2,7 @@ import { PartyMember, PlayerModerationInfo, PlayerRecentAnalysis, RecentNetworkA
 import { PARTY_RECENT_MATCH_COUNT, emptyModeration, type NormalizedHistoryGame, type PlayerHistorySnapshot } from "@/shared/domain/history/analysisHistory";
 import { buildHistoryEvidence, preferCompleteGame } from "@/shared/domain/party/historyEvidence";
 import { findPlayerParticipant } from "@/shared/domain/history/participantLookup";
-import { applyPartyGroupOverlay, buildCurrentMatchGame, buildCurrentTeamPartyGroups, buildOpponentStats, buildPartyGroupsStructure, buildPlayerAnalysis, buildTeammateSynergy, isCurrentMatchGame } from "@/shared/domain/party/playerAndPartyStats";
+import { applyPartyGroupOverlay, buildCurrentMatchGame, buildCurrentTeamPartyGroups, buildRosterMatchups, buildPartyGroupsStructure, buildPlayerAnalysis, buildTeammateSynergy, isCurrentMatchGame } from "@/shared/domain/party/playerAndPartyStats";
 import { historyGameQuality } from "@/shared/domain/history/historyData";
 
 export const buildNetworkAnalysis = (
@@ -150,9 +150,10 @@ export const applyTeamAnalysis = (
     queueId,
     currentGameId,
   );
-  for (const [team, opposingTeam, localEvidence] of [
-    [friendList, enemyList, teamEvidence?.[0]],
-    [enemyList, friendList, teamEvidence?.[1]],
+  const matchups = buildRosterMatchups(friendList, enemyList, snapshotMap, moderationMap);
+  for (const [team, localEvidence] of [
+    [friendList, teamEvidence?.[0]],
+    [enemyList, teamEvidence?.[1]],
   ] as const) {
     const partyCoverage = getTeamPartyCoverage(team, snapshotMap, currentGame, localEvidence);
     // 近期候选和历史关系独立保留，覆盖不足时明确标注，不能据此否定组队。
@@ -176,7 +177,7 @@ export const applyTeamAnalysis = (
         groups.filter((group) =>
           group.members.some((member) => member.puuid === player.puuid),
         ),
-        buildOpponentStats(player, opposingTeam, snapshotMap, moderationMap),
+        matchups.get(player) ?? [],
         moderationMap.get(player.puuid) || emptyModeration(),
       );
       player.recentAnalysis.partyCoverage = partyCoverage;

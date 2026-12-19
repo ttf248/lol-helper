@@ -150,6 +150,12 @@ export const buildPartyGroupsStructure = (
   const allGames = new Map(evidenceIndex);
   if (current) allGames.set(current.gameId, current);
   const memberships = buildPartyMembership(players, allGames);
+  const schedules = new Map<number, {
+    ids: number[];
+    evidence: PartyEvidence[];
+    currentMatchGames: number;
+    wins: Map<RecentSumInfo, number>;
+  }>();
   const observedGames = Array.from(allGames.values());
   let observations: ReturnType<typeof indexObservations> | undefined;
   const fullTeamGames = players.length === 5 ? memberships.get(partyGroupKey(players))?.length ?? 0 : undefined;
@@ -188,36 +194,38 @@ export const buildPartyGroupsStructure = (
         }
         if (!connected) continue;
       }
-      const commonGameIds = (memberships.get(partyGroupKey(group)) || []).filter((gameId) =>
-        !options.requireWindowMembership || group.every((player) =>
-          snapshots.get(player.puuid)?.games.has(gameId),
-        ),
-      );
+      const memberGames = memberships.get(partyGroupKey(group)) ?? [];
+      const commonGameIds = options.requireWindowMembership
+        ? memberGames.filter(id => group.every(player => snapshots.get(player.puuid)?.games.has(id)))
+        : memberGames;
 
-      let games = 0;
-      let historicalGames = 0;
-      let currentMatchGames = 0;
-      let wins = 0;
-      const evidence: PartyEvidence[] = [];
-      for (const gameId of commonGameIds) {
-        const game = allGames.get(gameId);
-        if (!game) continue;
-        // membership 已验证成员身份互斥且同队，只需读取首位成员的胜负。
-        const first = findPlayerParticipant(game, group[0]);
-        if (!first) continue;
-        games += 1;
-        const isCurrentMatch = game.source === CURRENT_MATCH_SOURCE;
-        if (isCurrentMatch) {
-          currentMatchGames += 1;
-        } else {
-          historicalGames += 1;
-          wins += first.win ? 1 : 0;
-        }
-        evidence.push({
-          gameId: game.gameId,
-          gameCreation: game.gameCreation,
-          isCurrentMatch,
+      // 多个子组常有完全相同的赛程。逐项确认 ID 后共享证据，胜负仍按各组首位成员读取。
+      const previous = schedules.get(commonGameIds.length);
+      let schedule = previous && commonGameIds.every((id, i) => previous.ids[i] === id)
+        ? previous : undefined;
+      if (!schedule) {
+        const evidence = commonGameIds.map(id => {
+          const game = allGames.get(id)!;
+          return { gameId: id, gameCreation: game.gameCreation, isCurrentMatch: game.source === CURRENT_MATCH_SOURCE };
         });
+        schedule = {
+          ids: commonGameIds,
+          evidence: evidence.sort((a, b) => b.gameCreation - a.gameCreation),
+          currentMatchGames: evidence.filter(item => item.isCurrentMatch).length,
+          wins: new Map(),
+        };
+        schedules.set(commonGameIds.length, schedule);
+      }
+      const { evidence, currentMatchGames } = schedule;
+      const games = evidence.length;
+      const historicalGames = games - currentMatchGames;
+      let wins = schedule.wins.get(group[0]);
+      if (wins === undefined) {
+        wins = 0;
+        for (const item of evidence) {
+          if (!item.isCurrentMatch && findPlayerParticipant(allGames.get(item.gameId)!, group[0])?.win) wins++;
+        }
+        schedule.wins.set(group[0], wins);
       }
 
       // 对局内的候选门槛由调用方明确传入：当前对局 + 最近 4 场中，
@@ -260,9 +268,7 @@ export const buildPartyGroupsStructure = (
           evidence.length >= consecutiveThreshold
         ) {
           // 按时间戳降序扫描滑动窗口，只要存在任意连续 N 场对所有成员都连续即可
-          const sortedEvidence = [...evidence].sort(
-            (left, right) => right.gameCreation - left.gameCreation,
-          );
+          const sortedEvidence = evidence;
           for (let start = 0; start <= sortedEvidence.length - consecutiveThreshold; start += 1) {
             const window = sortedEvidence.slice(start, start + consecutiveThreshold);
             const windowGameIds = new Set(window.map((item) => item.gameId));
@@ -307,7 +313,7 @@ export const buildPartyGroupsStructure = (
       }
       const winRate = roundRate(wins, historicalGames) ?? 0;
       // 各对成员的同队集合都包含整组的共同场次。只在有额外场次时才合并去重。
-      const groupAppearances = memberships.get(partyGroupKey(group))?.length ?? 0;
+      const groupAppearances = memberGames.length;
       let minMemberFrequency = Infinity;
       for (const member of group) {
         const pairs = group.filter(peer => peer !== member)
@@ -339,9 +345,7 @@ export const buildPartyGroupsStructure = (
         winRate,
         ...scores,
         highWinRateAlert: hasHighWinRateEvidence(wins, historicalGames),
-        evidence: evidence.sort(
-          (left, right) => right.gameCreation - left.gameCreation,
-        ),
+        evidence,
         minMemberFrequency,
       });
     }

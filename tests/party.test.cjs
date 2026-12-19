@@ -1122,3 +1122,32 @@ test('upgrading team evidence invalidates the overlay shortcut on the same playe
   analytics.applyTeamAnalysis(team,[],snapshots,new Map(),420,99,[new Map(games.map(g=>[g.gameId,g])),new Map()]);
   assert.equal(team[0].recentAnalysis.partyGroups[0].historicalGames,2);
 });
+
+test('equal match counts keep distinct schedules and independent wins', () => {
+  const games = [1, 2, 3, 4].map(id => {
+    const game = fullGame(id);
+    game.participants = game.participants.filter(p => p.puuid !== (id <= 2 ? 'p2' : 'p1'));
+    game.participants[0].win = id <= 2;
+    return game;
+  });
+  const groups = analytics.buildPartyGroupsStructure([player(0), player(1), player(2)], new Map([['p0', snapshot(games)]]));
+  assert.equal(groups.length, 2);
+  for (const group of groups) {
+    const first = group.members.some(member => member.puuid === 'p1');
+    assert.deepEqual(group.evidence.map(item => item.gameId).sort(), first ? [1, 2] : [3, 4]);
+    assert.equal(group.wins, first ? 2 : 0);
+  }
+});
+
+test('roster matchups mirror wins and exclude games on the same team', () => {
+  const { buildRosterMatchups } = load('src/shared/domain/party/playerStats.ts');
+  const friends = [player(0), player(1)], enemies = [player(5), player(6)];
+  const other = fullGame(2);
+  other.participants[5].teamId = 100;
+  other.participants[6].win = true;
+  const rows = buildRosterMatchups(friends, enemies, new Map([['p0', snapshot([fullGame(1), other])]]), new Map());
+  const scores = p => rows.get(p).map(x => [x.games, x.wins, x.opponentWins]);
+  assert.deepEqual(scores(friends[0]), [[2, 2, 1], [1, 1, 0]]);
+  assert.deepEqual(scores(enemies[0]), [[1, 0, 1], [1, 0, 1]]);
+  assert.deepEqual(scores(enemies[1]), [[2, 1, 2], [2, 1, 2]]);
+});

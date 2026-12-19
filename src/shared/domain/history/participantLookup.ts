@@ -118,8 +118,8 @@ export function findPlayerParticipant(
         }
         indexes.set(game, index);
     }
+    if (index.strong.has(player.puuid)) return index.strong.get(player.puuid);
     const strong = isStrongPuuid(player.puuid);
-    if (strong && index.strong.has(player.puuid)) return index.strong.get(player.puuid);
     const candidates = strong ? index.weak : game.participants;
     if (!candidates.length) return undefined;
     const key = JSON.stringify([player.puuid, player.summonerId, player.summonerName]);

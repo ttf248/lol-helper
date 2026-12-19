@@ -52,9 +52,9 @@ export const buildPartyMembership = (
       rosters.set(rosterKey, groups);
     }
     for (const key of groups) {
-      const ids = result.get(key) || [];
-      ids.push(game.gameId);
-      result.set(key, ids);
+      const ids = result.get(key);
+      if (ids) ids.push(game.gameId);
+      else result.set(key, [game.gameId]);
     }
   }
   return result;
