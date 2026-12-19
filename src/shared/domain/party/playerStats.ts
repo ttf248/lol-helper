@@ -201,11 +201,13 @@ export const buildRosterMatchups = (
   enemies: RecentSumInfo[],
   snapshots: Map<string, PlayerHistorySnapshot>,
   moderation: Map<string, PlayerModerationInfo>,
+  excludeGameId = 0,
 ) => {
   const players = [...friends, ...enemies];
   const rows = players.map((): OpponentMatchupStats[] => []);
   const pairs = friends.map(() => enemies.map(() => ({ games: 0, wins: 0, opponentWins: 0 })));
   for (const game of buildHistoryEvidence(snapshots).values()) {
+    if (excludeGameId > 0 && game.gameId === excludeGameId) continue;
     const participants = players.map(player => findPlayerParticipant(game, player));
     for (let i = 0; i < friends.length; i++) {
       const left = participants[i];

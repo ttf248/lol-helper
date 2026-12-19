@@ -20,7 +20,7 @@ export function analyze(job: AnalysisJob): AnalysisResult {
   for (const player of teams.flat()) {
     if (player.recentAnalysis) analyses.set(player.puuid, player.recentAnalysis);
   }
-  return { analyses, network: buildNetworkAnalysis(...teams, snapshots) };
+  return { analyses, network: buildNetworkAnalysis(...teams, snapshots, gameId) };
 }
 
 // 一次面板加载内串行执行初筛与补全。相同 gameId 可有多种质量版本，按玩家和对象引用复用。

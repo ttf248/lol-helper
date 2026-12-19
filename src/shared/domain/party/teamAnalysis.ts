@@ -9,6 +9,7 @@ export const buildNetworkAnalysis = (
   friendList: RecentSumInfo[],
   enemyList: RecentSumInfo[],
   snapshots: Map<string, PlayerHistorySnapshot>,
+  excludeGameId = 0,
 ): RecentNetworkAnalysis => {
   const teams = [
     { list: friendList, team: "friend" as const },
@@ -25,10 +26,13 @@ export const buildNetworkAnalysis = (
   );
   const players = [...friendList, ...enemyList];
   const evidence = buildHistoryEvidence(snapshots);
-  const edgeMap = new Map<string, RecentNetworkEdge>();
+  const edgeMap = new Map<number, RecentNetworkEdge>();
+  let availableGames = 0;
 
   // 单遍扫描每场证据，找出在场的 ≤10 名玩家后更新 ≤45 条边，避免 O(P² × G) 重复查表。
   for (const game of evidence.values()) {
+    if (excludeGameId > 0 && game.gameId === excludeGameId) continue;
+    availableGames++;
     const present: Array<{ index: number; puuid: string; teamId: number; win: boolean; participant: unknown }> = [];
     for (let i = 0; i < players.length; i++) {
       const participant = findPlayerParticipant(game, players[i]);
@@ -40,7 +44,7 @@ export const buildNetworkAnalysis = (
         const left = present[a];
         const right = present[b];
         if (left.participant === right.participant) continue;
-        const key = `${left.index}:${right.index}`;
+        const key = left.index * players.length + right.index;
         let edge = edgeMap.get(key);
         if (!edge) {
           edge = {
@@ -69,7 +73,6 @@ export const buildNetworkAnalysis = (
   }
 
   const edges = Array.from(edgeMap.values());
-  const availableGames = evidence.size;
   return { nodes, edges, availableGames };
 };
 
@@ -168,7 +171,7 @@ export const applyTeamAnalysis = (
     queueId,
     currentGameId,
   );
-  const matchups = buildRosterMatchups(friendList, enemyList, snapshotMap, moderationMap);
+  const matchups = buildRosterMatchups(friendList, enemyList, snapshotMap, moderationMap, currentGameId);
   for (const [team, localEvidence] of [
     [friendList, teamEvidence?.[0]],
     [enemyList, teamEvidence?.[1]],

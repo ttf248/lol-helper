@@ -1181,3 +1181,19 @@ test('cached synergy uses current moderation and player identity', () => {
   team[0] = player(1);
   assert.ok(run(new Map()).every(row => row.teammate.puuid !== 'p1'));
 });
+
+test('replay excludes itself from encounter counts and graph without changing personal history', () => {
+  const { analyze } = load('src/shared/domain/party/analysisJob.ts');
+  const games = [fullGame(99), fullGame(1)];
+  const result = analyze({
+    teams: [[player(0)], [player(5)]], queueId: 420, gameId: 99,
+    snapshots: new Map([['p0', snapshot(games)], ['p5', snapshot(games)]]),
+    evidence: [new Map(), new Map()],
+  });
+  assert.equal(result.network.availableGames, 1);
+  assert.equal(result.network.edges[0].opposedGames, 1);
+  for (const row of result.analyses.values()) {
+    assert.equal(row.opponents[0].games, 1);
+    assert.equal(row.actualGames, 2);
+  }
+});
