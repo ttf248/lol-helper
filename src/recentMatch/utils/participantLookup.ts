@@ -28,10 +28,13 @@ export const uniqueIdentityMatch = <T extends { puuid?: string; summonerId?: num
     participants: T[],
     target: { puuid?: string; summonerId?: number; summonerName?: string },
 ): T | undefined => {
-    const ranked = participants.map((participant) => ({ participant, rank: identityRank(participant, target) }));
-    const best = Math.max(0, ...ranked.map((item) => item.rank));
-    const matches = ranked.filter((item) => item.rank === best);
-    return best > 0 && matches.length === 1 ? matches[0].participant : undefined;
+    let best = 0, match: T | undefined;
+    for (const item of participants) {
+        const rank = identityRank(item, target);
+        if (rank > best) { best = rank; match = item; }
+        else if (rank === best) match = undefined;
+    }
+    return match;
 };
 
 // 旧名（stringify）已经作为 helper 名字使用了很多处，保留作为 deprecation
@@ -93,18 +96,35 @@ export const participantMatchesPlayer = (
 };
 
 // 分析快照不可变；新版本对局必须替换 game 对象，旧条目随 GC 回收。
-let participantLookupCache = new WeakMap<object, Map<string, NormalizedHistoryParticipant | undefined>>();
-export const clearParticipantLookupCache = () => { participantLookupCache = new WeakMap(); };
-
-export const findPlayerParticipant = (
-    game: { participants: NormalizedHistoryParticipant[] },
-    player: RecentSumInfo,
-): NormalizedHistoryParticipant | undefined => {
-    let cache = participantLookupCache.get(game);
-    if (!cache) { cache = new Map(); participantLookupCache.set(game, cache); }
-    const key = JSON.stringify([player.puuid, player.summonerId, player.summonerName]);
-    if (!cache.has(key)) cache.set(key, uniqueIdentityMatch(game.participants, player));
-    return cache.get(key);
+type Participant = NormalizedHistoryParticipant;
+type Index = {
+    strong: Map<string, Participant | undefined>;
+    weak: Participant[];
+    fallback: Map<string, Participant | undefined>;
 };
+let indexes = new WeakMap<object, Index>();
+export const clearParticipantLookupCache = () => { indexes = new WeakMap(); };
+
+export function findPlayerParticipant(
+    game: { participants: Participant[] },
+    player: RecentSumInfo,
+): Participant | undefined {
+    let index = indexes.get(game);
+    if (!index) {
+        index = { strong: new Map(), weak: [], fallback: new Map() };
+        for (const p of game.participants) {
+            if (!isStrongPuuid(p.puuid)) index.weak.push(p);
+            else index.strong.set(p.puuid, index.strong.has(p.puuid) ? undefined : p);
+        }
+        indexes.set(game, index);
+    }
+    const strong = isStrongPuuid(player.puuid);
+    if (strong && index.strong.has(player.puuid)) return index.strong.get(player.puuid);
+    const candidates = strong ? index.weak : game.participants;
+    if (!candidates.length) return undefined;
+    const key = JSON.stringify([player.puuid, player.summonerId, player.summonerName]);
+    if (!index.fallback.has(key)) index.fallback.set(key, uniqueIdentityMatch(candidates, player));
+    return index.fallback.get(key);
+}
 
 export type { FindParams };

@@ -8,7 +8,15 @@ import { modeForQueue } from "@/recentMatch/utils/matchMode";
 
 export type HistoryGameQuality = "complete" | "partial";
 
-const participantRosterIsComplete = (game: NormalizedHistoryGame): boolean => {
+const completeness = new WeakMap<NormalizedHistoryGame, boolean>();
+function participantRosterIsComplete(game: NormalizedHistoryGame) {
+  const hit = completeness.get(game);
+  if (hit !== undefined) return hit;
+  const value = checkRoster(game);
+  completeness.set(game, value);
+  return value;
+}
+const checkRoster = (game: NormalizedHistoryGame): boolean => {
   // 本项目明确支持的模式均为 5v5；未知队列不猜测阵容规模。
   if (modeForQueue(game.queueId) === "other" || game.participants.length !== 10) return false;
   if (new Set(game.participants.map((p) => p.puuid)).size !== 10) return false;

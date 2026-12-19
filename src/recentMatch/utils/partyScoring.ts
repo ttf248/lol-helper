@@ -5,6 +5,23 @@ import { historyGameQuality } from "@/recentMatch/utils/historyData";
 
 const DAY_MS = 86_400_000;
 
+// 统计所需的身份和完整度只解析一次，多个候选共用同一时间线。
+export function indexObservations(players: RecentSumInfo[], games: NormalizedHistoryGame[]) {
+  const bits = new Map(players.map((player, i) => [player.puuid, 1 << i]));
+  const timeline = games.filter(game => game.source !== "current-match")
+    .sort((a,b) => b.gameCreation - a.gameCreation || b.gameId - a.gameId)
+    .map(game => {
+      let present = 0, strong = 0;
+      players.forEach((player, i) => {
+        const p = findPlayerParticipant(game, player);
+        if (p) present |= 1 << i;
+        if (p && isStrongPuuid(p.puuid)) strong |= 1 << i;
+      });
+      return { game, present, strong, complete: historyGameQuality(game) === "complete" };
+    });
+  return { bits, timeline };
+}
+
 /** 封顶证据场数随组合规模缩放：size=2 需 ≥4，size=5 需 ≥10。 */
 const weightedGamesCap = (groupSize: number): number => Math.max(4, groupSize * 2);
 /** 最小成员频次封顶：size=2 需 ≥3，size=5 需 ≥7.5。 */
@@ -28,12 +45,11 @@ export const scorePartyEvidence = (
   now: number,
   /** 该组合每位成员作为同队成员出现的最少场次。调用方传 undefined 时回退到 historical.length。 */
   minMemberFrequency?: number,
+  index = indexObservations(members, observedGames),
 ) => {
   const historical = evidence.filter((item) => !item.isCurrentMatch);
   const ids = new Set(historical.map((item) => item.gameId));
-  const observed = observedGames.filter((game) => game.source !== "current-match" &&
-    members.some((member) => findPlayerParticipant(game, member)))
-    .sort((a, b) => b.gameCreation - a.gameCreation || b.gameId - a.gameId);
+  const mask = members.reduce((value, p) => value | index.bits.get(p.puuid)!, 0);
   let latestGameAt = 0;
   let weightedGames = 0;
   let recentGames = 0;
@@ -45,29 +61,21 @@ export const scorePartyEvidence = (
   }
   const age = latestGameAt ? Math.max(0, (now - latestGameAt) / DAY_MS) : Infinity;
   const decay = 2 ** (-age / 30);
-  const recentObserved = observed.filter((game) => game.gameCreation >= recentCutoff);
-  const ratio = recentObserved.length ? Math.min(1, recentGames / recentObserved.length) : 0;
-  // 连续前缀从最新一场开始遇到第一场未同队即停止；
-  // 窗口占比独立统计，避免单场路人将占比一并归零或误把更早连续段当成前缀。
-  let longestConsecutivePrefix = 0;
-  let prefixEnded = false;
-  let evidenceInWindow = 0;
-  for (const game of observed) {
-    if (ids.has(game.gameId)) {
-      evidenceInWindow += 1;
-      if (!prefixEnded) longestConsecutivePrefix += 1;
-    } else {
-      prefixEnded = true;
-    }
+  let observed = 0, complete = 0, recentObserved = 0, consecutive = 0, shared = 0, strong = 0;
+  for (const item of index.timeline) {
+    if (!(item.present & mask)) continue;
+    observed++;
+    if (item.complete) complete++;
+    if (item.game.gameCreation >= recentCutoff) recentObserved++;
+    if (!ids.has(item.game.gameId)) continue;
+    shared++;
+    if (consecutive + 1 === observed) consecutive++;
+    for (let value = item.strong & mask; value; value &= value - 1) strong++;
   }
-  const windowRatio = observed.length ? evidenceInWindow / observed.length : 0;
-  const consecutive = longestConsecutivePrefix;
-  const completeCoverage = observed.length
-    ? observed.filter((game) => historyGameQuality(game) === "complete").length / observed.length : 0;
-  const shared = observed.filter((game) => ids.has(game.gameId));
-  const identityCoverage = shared.length ? shared.reduce((sum, game) => sum +
-    members.filter((member) => isStrongPuuid(findPlayerParticipant(game, member)?.puuid)).length,
-  0) / (shared.length * members.length) : 0;
+  const ratio = recentObserved ? Math.min(1, recentGames / recentObserved) : 0;
+  const windowRatio = observed ? shared / observed : 0;
+  const completeCoverage = observed ? complete / observed : 0;
+  const identityCoverage = shared ? strong / (shared * members.length) : 0;
   const groupSize = Math.max(2, members.length);
   const weightedGamesCapValue = weightedGamesCap(groupSize);
   const memberFrequencyCapValue = memberFrequencyCap(groupSize);

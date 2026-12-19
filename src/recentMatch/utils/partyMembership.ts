@@ -11,6 +11,7 @@ export const clearPartyMembershipCache = () => { cache = new WeakMap(); evaluate
 export const buildPartyMembership = (
   players: RecentSumInfo[], games: ReadonlyMap<number, NormalizedHistoryGame>,
 ): Map<string, number[]> => {
+  if (players.length > 10) throw new RangeError("Unsupported roster size");
   const ordered = players.slice().sort((a, b) => a.puuid.localeCompare(b.puuid));
   const rosterKey = JSON.stringify(ordered.map(p => [p.puuid, p.summonerId, p.summonerName]));
   const result = new Map<string, number[]>();
@@ -21,19 +22,27 @@ export const buildPartyMembership = (
     if (!groups) {
       evaluatedGames++;
       groups = [];
-      const found = ordered.map(player => ({ player, participant: findPlayerParticipant(game, player) }))
-        .filter(item => item.participant && item.participant.teamId > 0);
-      // 当前阵容通常5人；递归只扩展同队且身份不同的组合。
-      const visit = (start: number, selected: typeof found) => {
-        if (selected.length >= 2) groups!.push(selected.map(item => item.player.puuid).sort().join("|"));
-        for (let i = start; i < found.length; i++) {
-          const candidate = found[i];
-          if (selected.some(item => item.participant === candidate.participant ||
-            item.participant!.teamId !== candidate.participant!.teamId)) continue;
-          visit(i + 1, [...selected, candidate]);
+      // 阵容是当前一队的至多五人。枚举各队掩码的子集，排除多个身份指向同一参与者的组合。
+      const found = ordered.map(player => findPlayerParticipant(game, player));
+      const teams = new Map<number, number>();
+      found.forEach((p, i) => {
+        if (p && p.teamId > 0) teams.set(p.teamId, (teams.get(p.teamId) ?? 0) | (1 << i));
+      });
+      for (const mask of teams.values()) {
+        for (let bits = mask; bits; bits = (bits - 1) & mask) {
+          if (!(bits & (bits - 1))) continue;
+          const members: string[] = [];
+          let unique = true;
+          for (let i = 0; i < found.length; i++) {
+            if (!(bits & (1 << i))) continue;
+            for (let j = 0; j < i; j++) {
+              if ((bits & (1 << j)) && found[i] === found[j]) unique = false;
+            }
+            members.push(ordered[i].puuid);
+          }
+          if (unique) groups.push(members.sort().join("|"));
         }
-      };
-      visit(0, []);
+      }
       rosters.set(rosterKey, groups);
     }
     for (const key of groups) {

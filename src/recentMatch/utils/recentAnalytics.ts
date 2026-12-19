@@ -1,7 +1,7 @@
 import { clearAnalysisSources, queueHydration } from "./analysisSources";
 import { clearTeamAnalysis } from "./teamAnalysis";
 import { PlayerModerationInfo, PlayerRecentAnalysis, RecentNetworkAnalysis, RecentSumInfo } from "@/recentMatch/utils/queryTypes";
-import { emptyModeration, hasParticipantRoster, sortGames, type NormalizedHistoryGame, type PlayerHistorySnapshot, type RecentAnalysisProgress, uniqueGames } from "./analysisHistory";
+import { emptyModeration, hasParticipantRoster, type NormalizedHistoryGame, type PlayerHistorySnapshot, type RecentAnalysisProgress, uniqueGames } from "./analysisHistory";
 import { HISTORY_CONCURRENCY, historyKey, hydratePlayerQueueHistory, loadModerationMap, loadPlayerHistory, mapWithConcurrency, type PlayerAnalysisProgressHandler, type QueueHydrationResult } from "./analysisSources";
 import { clearParticipantLookupCache, findPlayerParticipant, participantMatchesPlayer } from "@/recentMatch/utils/participantLookup";
 import { buildOpponentStats, buildPlayerAnalysis, buildPlayerPartyGroups, buildTeammateSynergy, participantToRecentPlayer } from "./playerAndPartyStats";
@@ -689,10 +689,9 @@ export const loadRecentTeamAnalysis = async (
       if (!hydratedGames) {
         return initialSnapshot;
       }
-      const mergedGames = sortGames([
-        ...initialSnapshot.games.values(),
-        ...hydratedGames,
-      ]).slice(0, HISTORY_CACHE_PAGE_SIZE);
+      const mergedGames = mergeHistoryGames(
+        Array.from(initialSnapshot.games.values()), hydratedGames, HISTORY_CACHE_PAGE_SIZE,
+      ).games;
       return {
         puuid: player.puuid,
         games: new Map(mergedGames.map((game) => [game.gameId, game])),

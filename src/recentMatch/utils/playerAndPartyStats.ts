@@ -4,7 +4,7 @@ import { findPlayerParticipant, participantMatchesPlayer } from "@/recentMatch/u
 import { MatchModeKey, isModeQueue } from "@/recentMatch/utils/matchMode";
 import { buildHistoryEvidence, preferCompleteGame } from "@/recentMatch/utils/historyEvidence";
 import { buildPartyMembership } from "@/recentMatch/utils/partyMembership";
-import { hasHighWinRateEvidence, scorePartyEvidence } from "@/recentMatch/utils/partyScoring";
+import { indexObservations, hasHighWinRateEvidence, scorePartyEvidence } from "@/recentMatch/utils/partyScoring";
 import { historyGameQuality } from "@/recentMatch/utils/historyData";
 import { comparePartyGroups } from "@/recentMatch/utils/partyPresentation";
 import { HISTORY_CACHE_PAGE_SIZE } from "@/recentMatch/utils/historyConfig";
@@ -207,19 +207,19 @@ export const buildOpponentStats = (
 ): OpponentMatchupStats[] => {
   const evidence = buildHistoryEvidence(snapshots);
 
+  const ownGames: {game: NormalizedHistoryGame; ownParticipant: NormalizedHistoryParticipant}[] = [];
+  for (const game of evidence.values()) {
+    const ownParticipant = findPlayerParticipant(game, player);
+    if (ownParticipant && ownParticipant.teamId > 0) ownGames.push({ game, ownParticipant });
+  }
   return opponents
     .map((opponent) => {
       let games = 0;
       let wins = 0;
       let opponentWins = 0;
-      for (const game of evidence.values()) {
-        const ownParticipant = game
-          ? findPlayerParticipant(game, player)
-          : undefined;
-        const opponentParticipant = game
-          ? findPlayerParticipant(game, opponent)
-          : undefined;
-        if (!ownParticipant || !opponentParticipant) continue;
+      for (const { game, ownParticipant } of ownGames) {
+        const opponentParticipant = findPlayerParticipant(game, opponent);
+        if (!opponentParticipant) continue;
         if (ownParticipant === opponentParticipant || ownParticipant.teamId <= 0 || opponentParticipant.teamId <= 0) continue;
         if (ownParticipant.teamId === opponentParticipant.teamId) continue;
         games += 1;
@@ -346,28 +346,18 @@ export const computePairCounts = (
   players: RecentSumInfo[],
   allGames: ReadonlyMap<number, NormalizedHistoryGame>,
 ): Map<string, number> => {
-  const pairCounts = new Map<string, number>();
-  for (const game of allGames.values()) {
-    const teamMembers = new Map<number, string[]>();
-    for (const player of players) {
-      const participant = findPlayerParticipant(game, player);
-      if (!participant || participant.teamId <= 0) continue;
-      if (!teamMembers.has(participant.teamId)) {
-        teamMembers.set(participant.teamId, []);
-      }
-      teamMembers.get(participant.teamId)!.push(player.puuid);
-    }
-    for (const members of teamMembers.values()) {
-      for (let i = 0; i < members.length; i += 1) {
-        for (let j = i + 1; j < members.length; j += 1) {
-          const key = [members[i], members[j]].sort().join("|");
-          pairCounts.set(key, (pairCounts.get(key) ?? 0) + 1);
-        }
-      }
-    }
-  }
-  return pairCounts;
+  return countsFromMembership(players, buildPartyMembership(players, allGames));
 };
+
+function countsFromMembership(players: RecentSumInfo[], memberships: Map<string, number[]>) {
+  const counts = new Map<string, number>();
+  for (const pair of combinations(players, 2)) {
+    const key = partyGroupKey(pair);
+    const games = memberships.get(key);
+    if (games) counts.set(key, games.length);
+  }
+  return counts;
+}
 
 export const buildPartyGroupsStructure = (
   players: RecentSumInfo[],
@@ -392,6 +382,7 @@ export const buildPartyGroupsStructure = (
   if (current) allGames.set(current.gameId, current);
   const memberships = buildPartyMembership(players, allGames);
   const observedGames = Array.from(allGames.values());
+  let observations: ReturnType<typeof indexObservations> | undefined;
   const fullTeamGames = players.length === 5 ? memberships.get(partyGroupKey(players))?.length ?? 0 : undefined;
   // 凝聚力检查：预计算"每对 PUUID 在 allGames 中同队的次数"。枚举
   // 阶段若 size 门槛未达成，再用这个 map 判断整组是否凝聚。
@@ -401,7 +392,7 @@ export const buildPartyGroupsStructure = (
   // 调用方已计算时（precomputedPairCounts）跳过此步骤，让跨调用场景
   // （同一组玩家的多次开黑分析）复用 pairCounts。
   const pairCounts =
-    options.precomputedPairCounts ?? computePairCounts(players, allGames);
+    options.precomputedPairCounts ?? countsFromMembership(players, memberships);
   for (let size = 2; size <= players.length; size++) {
     for (const group of combinations(players, size)) {
       if (
@@ -441,33 +432,16 @@ export const buildPartyGroupsStructure = (
       for (const gameId of commonGameIds) {
         const game = allGames.get(gameId);
         if (!game) continue;
-        const participants = group.map((player) =>
-          findPlayerParticipant(game, player),
-        );
-        if (
-          participants.some(
-            (participant) =>
-              participant === undefined || participant.teamId <= 0,
-          )
-        ) {
-          continue;
-        }
-        if (new Set(participants).size !== group.length) continue;
-        const teamId = participants[0]!.teamId;
-        if (
-          participants.some(
-            (participant) => participant!.teamId !== teamId,
-          )
-        ) {
-          continue;
-        }
+        // membership 已验证成员身份互斥且同队，只需读取首位成员的胜负。
+        const first = findPlayerParticipant(game, group[0]);
+        if (!first) continue;
         games += 1;
         const isCurrentMatch = game.source === CURRENT_MATCH_SOURCE;
         if (isCurrentMatch) {
           currentMatchGames += 1;
         } else {
           historicalGames += 1;
-          wins += participants[0]!.win ? 1 : 0;
+          wins += first.win ? 1 : 0;
         }
         evidence.push({
           gameId: game.gameId,
@@ -581,6 +555,7 @@ export const buildPartyGroupsStructure = (
         observedGames,
         now,
         minMemberFrequency,
+        observations ??= indexObservations(players, observedGames),
       );
       structures.push({
         fullTeamGames,
@@ -818,9 +793,16 @@ export const buildCurrentTeamPartyGroups = (
   // 新算法只看当前对局 + 每名玩家最近 4 场，并要求窗口内至少 3 次
   // 同队；requireWindowMembership 防止某一个人的历史替另一个人补证据。
   const recentSnapshots = buildRecentPartySnapshots(team, snapshots, currentGame);
+  const recentEvidence = new Map<number, NormalizedHistoryGame>();
+  for (const snapshot of recentSnapshots.values()) {
+    for (const id of snapshot.games.keys()) {
+      const game = historicalEvidence.get(id);
+      if (game) recentEvidence.set(id, game);
+    }
+  }
   const recentStructures = buildPartyGroupsStructure(team, recentSnapshots, {
     requireWindowMembership: true,
-    evidence: historicalEvidence,
+    evidence: recentEvidence,
     minimumGames: PARTY_RECENT_MIN_TEAM_GAMES,
     requiredGames: PARTY_RECENT_MIN_TEAM_GAMES,
   });
