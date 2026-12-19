@@ -38,9 +38,18 @@ export function unpackJob(packet: ReturnType<typeof packJob>, previous?: Analysi
   if (!evidence) throw new Error("Missing initial team evidence");
   const snapshots: AnalysisJob["snapshots"] = new Map();
   for (const {puuid, meta, entries} of packet.snapshots) {
+    const previousGames = previous?.snapshots.get(puuid)?.games;
+    // 只有对局版本和迭代顺序都不变时，才能沿用个人统计。
+    if (previousGames && previousGames.size === entries.length) {
+      const ids = previousGames.keys();
+      if (entries.every(entry => typeof entry === "number" && ids.next().value === entry)) {
+        snapshots.set(puuid, { ...meta, games: previousGames });
+        continue;
+      }
+    }
     const games = new Map<number, NormalizedHistoryGame>();
     for (const item of entries) {
-      const game = typeof item === "number" ? previous?.snapshots.get(puuid)?.games.get(item) : item;
+      const game = typeof item === "number" ? previousGames?.get(item) : item;
       if (!game) throw new Error("Missing previous history game");
       games.set(game.gameId, game);
     }

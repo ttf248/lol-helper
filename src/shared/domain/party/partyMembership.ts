@@ -1,11 +1,13 @@
 import type { NormalizedHistoryGame } from "@/shared/domain/history/analysisHistory";
 import type { RecentSumInfo } from "@/shared/types/queryTypes";
 import { findPlayerParticipant } from "@/shared/domain/history/participantLookup";
+import { Lru } from "@/utils/lru";
 
-let cache = new WeakMap<NormalizedHistoryGame, Map<string, string[]>>();
+// 按阵容复用掩码，避免在每场对局中重复存储阵容和子组字符串。
+const cache = new Lru<string, WeakMap<NormalizedHistoryGame, number[]>>(16);
 let evaluatedGames = 0;
 export const partyMembershipStats = () => ({ evaluatedGames });
-export const clearPartyMembershipCache = () => { cache = new WeakMap(); evaluatedGames = 0; };
+export const clearPartyMembershipCache = () => { cache.clear(); evaluatedGames = 0; };
 
 /** 每个不可变比赛版本只匹配一次阵容，补齐时仅重新计算变化的比赛。 */
 export const buildPartyMembership = (
@@ -14,12 +16,14 @@ export const buildPartyMembership = (
   if (players.length > 10) throw new RangeError("Unsupported roster size");
   const ordered = players.slice().sort((a, b) => a.puuid.localeCompare(b.puuid));
   const rosterKey = JSON.stringify(ordered.map(p => [p.puuid, p.summonerId, p.summonerName]));
-  const result = new Map<string, number[]>();
-  const keys = new Map<number, string>();
+  let byGame = cache.get(rosterKey);
+  if (!byGame) {
+    byGame = new WeakMap();
+    cache.set(rosterKey, byGame);
+  }
+  const matches: number[][] = [];
   for (const game of games.values()) {
-    let rosters = cache.get(game);
-    if (!rosters) { rosters = new Map(); cache.set(game, rosters); }
-    let groups = rosters.get(rosterKey);
+    let groups = byGame.get(game);
     if (!groups) {
       evaluatedGames++;
       groups = [];
@@ -32,30 +36,26 @@ export const buildPartyMembership = (
       for (const mask of teams.values()) {
         for (let bits = mask; bits; bits = (bits - 1) & mask) {
           if (!(bits & (bits - 1))) continue;
-          const members: string[] = [];
-          const cachedKey = keys.get(bits);
           let unique = true;
           for (let i = 0; i < found.length; i++) {
             if (!(bits & (1 << i))) continue;
             for (let j = 0; j < i; j++) {
               if ((bits & (1 << j)) && found[i] === found[j]) unique = false;
             }
-            if (!cachedKey) members.push(ordered[i].puuid);
           }
-          if (unique) {
-            const key = cachedKey ?? members.sort().join("|");
-            if (!cachedKey) keys.set(bits, key);
-            groups.push(key);
-          }
+          if (unique) groups.push(bits);
         }
       }
-      rosters.set(rosterKey, groups);
+      byGame.set(game, groups);
     }
-    for (const key of groups) {
-      const ids = result.get(key);
-      if (ids) ids.push(game.gameId);
-      else result.set(key, [game.gameId]);
+    for (const mask of groups) {
+      (matches[mask] ??= []).push(game.gameId);
     }
   }
+  const result = new Map<string, number[]>();
+  matches.forEach((ids, mask) => {
+    const key = ordered.filter((_, i) => mask & (1 << i)).map(player => player.puuid).sort().join("|");
+    result.set(key, ids);
+  });
   return result;
 };

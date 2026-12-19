@@ -1052,6 +1052,11 @@ test('worker delta preserves player-specific versions, removals, replacement and
   const games = [fullGame(1),fullGame(2),fullGame(3)];
   const original = {snapshots: new Map([['a',snapshot(games)]]),evidence:[new Map(),new Map()]};
   const previous = unpackJob(structuredClone(packJob(original)));
+  const same = unpackJob(structuredClone(packJob(original, original)), previous);
+  assert.equal(same.snapshots.get('a').games, previous.snapshots.get('a').games);
+  const reversed = {...original, snapshots: new Map([['a',snapshot([...games].reverse())]])};
+  const reordered = unpackJob(structuredClone(packJob(reversed, original)), previous);
+  assert.deepEqual([...reordered.snapshots.get('a').games.keys()], [3,2,1]);
   const updated = {...original, snapshots: new Map([['a',snapshot([fullGame(3),games[0]])]])};
   const delta = structuredClone(packJob(updated, original));
   assert.equal(delta.evidence,undefined);
@@ -1160,4 +1165,19 @@ test('partial roster pages cannot hide a complete recent game from another playe
     assert.equal(analytics.getTeamPartyCoverage([player(0)], snapshots, null, local).status, 'ready');
   }
   assert.equal(analytics.getTeamPartyCoverage([player(0)], new Map([['p0', snapshot(partial)]]), null, new Map()).status, 'insufficient');
+});
+
+test('cached synergy uses current moderation and player identity', () => {
+  const games = snapshot([fullGame(1), fullGame(2)]);
+  const team = [player(0)];
+  const run = moderation => {
+    analytics.applyTeamAnalysis(team, [], new Map([[team[0].puuid, games]]), moderation, 420, 99);
+    return team[0].recentAnalysis.teammateSynergy;
+  };
+  const first = run(new Map());
+  const second = run(new Map([['p1', {marked: true}]]));
+  assert.equal(second.find(row => row.teammate.puuid === 'p1').teammate.moderation.marked, true);
+  assert.ok(!first.find(row => row.teammate.puuid === 'p1').teammate.moderation.marked);
+  team[0] = player(1);
+  assert.ok(run(new Map()).every(row => row.teammate.puuid !== 'p1'));
 });

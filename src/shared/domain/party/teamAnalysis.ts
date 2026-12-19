@@ -124,6 +124,23 @@ export const overlayModeration = (
   };
 };
 
+const synergyCache = new WeakMap<PlayerHistorySnapshot["games"], {
+  identity: string;
+  rows: ReturnType<typeof buildTeammateSynergy>;
+}>();
+
+function recentTeammates(player: RecentSumInfo, snapshot: PlayerHistorySnapshot, moderation: Map<string, PlayerModerationInfo>) {
+  const identity = JSON.stringify([player.puuid, player.summonerId, player.summonerName]);
+  let cached = synergyCache.get(snapshot.games);
+  if (cached?.identity !== identity) {
+    cached = { identity, rows: buildTeammateSynergy(player, snapshot, new Map(), 2).slice(0, 5) };
+    synergyCache.set(snapshot.games, cached);
+  }
+  return cached.rows.map(item => ({
+    ...item, teammate: { ...item.teammate, moderation: moderation.get(item.teammate.puuid) || emptyModeration() },
+  }));
+}
+
 export const applyTeamAnalysis = (
   friendList: RecentSumInfo[],
   enemyList: RecentSumInfo[],
@@ -182,7 +199,7 @@ export const applyTeamAnalysis = (
         moderationMap.get(player.puuid) || emptyModeration(),
       );
       player.recentAnalysis.partyCoverage = partyCoverage;
-      player.recentAnalysis.teammateSynergy = buildTeammateSynergy(player, snapshot, moderationMap, 2).slice(0, 5);
+      player.recentAnalysis.teammateSynergy = recentTeammates(player, snapshot, moderationMap);
       analyses.set(player.puuid, player.recentAnalysis);
     }
   }
