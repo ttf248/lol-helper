@@ -159,7 +159,7 @@ watch(
               rail-color="var(--color-accent-soft)"
               :height="5"
             />
-            <span class="level-label">Lv {{ sumInfo.info.lv }}</span>
+            <span class="level-label">{{ sumInfo.info.lv }}</span>
           </div>
         </div>
       </div>

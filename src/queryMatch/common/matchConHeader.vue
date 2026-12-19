@@ -57,7 +57,7 @@ const metrics = ["输出", "承伤", "经济", "视野", "补刀"];
     <div class="overview-bottom">
       <div class="score">
         <b class="ally">我方 · {{ won ? "胜利" : "失败" }} {{ titleList[4] }}</b>
-        <span class="score-slash">/</span>
+        /
         <b class="enemy">{{ titleList[5] }} 对方 · {{ won ? "失败" : "胜利" }}</b>
         <span class="gold-diff">经济差 {{ Math.abs(Number(titleList[6]) - Number(titleList[7])).toFixed(1) }} K</span>
       </div>
