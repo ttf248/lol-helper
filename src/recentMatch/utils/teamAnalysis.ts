@@ -104,7 +104,7 @@ export let teamAnalysisCache = new WeakMap<Map<string, PlayerHistorySnapshot>, {
   key: string; analyses: Map<string, PlayerRecentAnalysis>;
 }>();
 
-const overlayModeration = (
+export const overlayModeration = (
   analysis: PlayerRecentAnalysis, puuid: string, moderation: Map<string, PlayerModerationInfo>,
 ): PlayerRecentAnalysis => {
   const member = (value: PartyMember): PartyMember => ({ ...value, moderation: moderation.get(value.puuid) || emptyModeration() });

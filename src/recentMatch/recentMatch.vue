@@ -48,6 +48,9 @@ import type { CurrentMatchProgress } from "@/recentMatch/utils/querySummoner";
 import RecentNetworkGraph from "@/recentMatch/components/recentNetworkGraph.vue";
 import { MATCH_HISTORY_ENDPOINT_LABELS } from "@/lcu/aboutMatch";
 
+import { runAnalysis } from "./utils/runAnalysis";
+import { historyTasks } from "@/shared/services/taskQueue";
+let controller = new AbortController();
 const querySummoner = new QuerySummoner();
 const queryMatch = new QueryMatch();
 
@@ -107,7 +110,7 @@ onMounted(async () => {
     stops.push(await listen("hide_live_panel", () => { if (!replayGameId.value) void getCurrentWindow().hide(); }));
     init();
 });
-onBeforeUnmount(() => { ++generation; stops.forEach(stop => stop()); });
+onBeforeUnmount(() => { controller.abort(); ++generation; stops.forEach(stop => stop()); });
 
 async function loadReplay(gameId: number) {
     const self = readLocalSumInfo().puuid;
@@ -187,6 +190,8 @@ const commitHistoryResult = (
 const init = () => {
     // 面板刷新时清理上一轮结果，避免胜场和进度重复累计。
     // 历史分析缓存也必须在新一局重新建立，避免复用上一局的玩家快照。
+    controller.abort();
+    controller = new AbortController();
     const version = ++generation;
     const replay = replayGameId.value;
     viewState.value = "loading";
@@ -287,7 +292,7 @@ const init = () => {
                             ? `${progress.completed}/${progress.total} 名玩家已完成战绩汇总。`
                             : `最近 ${HISTORY_PANEL_PREVIEW_COUNT} 场个人战绩已可查看；组队初筛使用当前模式最近5局（含当前），后台继续核验最新窗口。`,
                     });
-                }, Boolean(replay),
+                }, Boolean(replay), controller.signal, runAnalysis,
             )
                 .then((analysis) => {
                     if (version === generation) networkAnalysis.value = analysis;
@@ -334,12 +339,12 @@ const getCompleteSumInfo = async (
 ) => {
     await Promise.all(
         sumInfos.map(async (summoner) => {
-            const result = await queryMatch.queryMatchHistory(
+            const result = await historyTasks.schedule(0, () => queryMatch.queryMatchHistory(
                 summoner.puuid,
                 queueId,
                 summoner.summonerId,
                 localOnly,
-            );
+            ), controller.signal);
             if (version !== generation) return;
             commitHistoryResult(summoner, result, isFri, onComplete);
         }),

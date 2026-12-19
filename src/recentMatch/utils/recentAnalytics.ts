@@ -5,7 +5,8 @@ import { emptyModeration, hasParticipantRoster, type NormalizedHistoryGame, type
 import { HISTORY_CONCURRENCY, historyKey, hydratePlayerQueueHistory, loadModerationMap, loadPlayerHistory, mapWithConcurrency, type PlayerAnalysisProgressHandler, type QueueHydrationResult } from "./analysisSources";
 import { clearParticipantLookupCache, findPlayerParticipant, participantMatchesPlayer } from "@/recentMatch/utils/participantLookup";
 import { buildOpponentStats, buildPlayerAnalysis, buildPlayerPartyGroups, buildTeammateSynergy, participantToRecentPlayer } from "./playerAndPartyStats";
-import { applyTeamAnalysis, buildNetworkAnalysis } from "./teamAnalysis";
+import { analyze, type AnalysisJob, type AnalysisResult } from "./analysisJob";
+import { overlayModeration, buildNetworkAnalysis } from "./teamAnalysis";
 import { MatchModeKey, modeForQueue } from "@/recentMatch/utils/matchMode";
 import { cacheHistory, getCachedHistory, getCachedPlayerSummary, getCachedTeamHistory, getDatabaseCacheRevision } from "@/recentMatch/utils/databaseCache";
 import { logger } from "@/utils/logger";
@@ -13,7 +14,7 @@ import { HISTORY_CACHE_PAGE_SIZE, HISTORY_FRIEND_FALLBACK_LIMIT, HISTORY_PLAYER_
 import { lcuStatus } from "@/utils/lcuStatus";
 import { queryMatchHistoryFullWithSource } from "@/lcu/aboutMatch";
 import { mergeHistoryGames } from "@/recentMatch/utils/historyData";
-import { buildHistoryEvidence, clearHistoryEvidenceCache } from "@/recentMatch/utils/historyEvidence";
+import { clearHistoryEvidenceCache } from "@/recentMatch/utils/historyEvidence";
 import { clearPartyMembershipCache } from "@/recentMatch/utils/partyMembership";
 
 const computePlayerRelations = async (
@@ -460,6 +461,8 @@ export const loadRecentTeamAnalysis = async (
   currentGameId = 0,
   onProgress?: (progress: RecentAnalysisProgress) => void,
   localOnly = !lcuStatus.connected,
+  signal?: AbortSignal,
+  execute: (job: AnalysisJob, signal?: AbortSignal) => Promise<AnalysisResult> = async job => analyze(job),
 ): Promise<RecentNetworkAnalysis> => {
   const players = Array.from(
     new Map(
@@ -521,35 +524,51 @@ export const loadRecentTeamAnalysis = async (
 
   // 举报记录不是首屏最近 10 场分析的前置条件，与缓存读取并行执行；
   // 远端刷新完成后仅叠加 overlay，避免重新扫描历史。
-  let activeSnapshotMap: Map<string, PlayerHistorySnapshot> | null = null;
-  let activeTeamEvidence: readonly [Map<number, NormalizedHistoryGame>, Map<number, NormalizedHistoryGame>] | undefined;
-  let latestModerationMap: Map<string, PlayerModerationInfo> | null = null;
-  const moderationPromise = loadModerationMap(players, !localOnly, (updatedMap) => {
-    latestModerationMap = updatedMap;
-    if (activeSnapshotMap) {
-      applyTeamAnalysis(
-        friendList,
-        enemyList,
-        activeSnapshotMap,
-        updatedMap,
-        queueId,
-        currentGameId,
-        activeTeamEvidence,
-      );
+  let latestModeration = new Map<string, PlayerModerationInfo>();
+  let result: AnalysisResult | undefined;
+  const publish = () => {
+    if (signal?.aborted || !result) return;
+    for (const player of players) {
+      const analysis = result.analyses.get(player.puuid);
+      if (analysis) player.recentAnalysis = overlayModeration(analysis, player.puuid, latestModeration);
     }
-  });
+  };
+  const updateModeration = (map: Map<string, PlayerModerationInfo>) => {
+    latestModeration = map;
+    publish();
+  };
+  void loadModerationMap(players, !localOnly, updateModeration, signal)
+    .then(map => { if (!latestModeration.size) updateModeration(map); })
+    .catch(error => logger.warn({tag: "recent.moderation", message: String(error)}));
+
+  // Vue 代理和每名玩家已有的分析结果不进入 Worker。
+  const plain = ({puuid, summonerId, summonerName, champId, teamParticipantId}: RecentSumInfo): RecentSumInfo =>
+    ({puuid, summonerId, summonerName, champId, teamParticipantId, matchList: [], championUrl: ""});
+  const compute = async (snapshots: AnalysisJob["snapshots"], evidence: AnalysisJob["evidence"]) => {
+    checkAnalysisSignal(signal);
+    result = await execute({
+      teams: [friendList.map(plain), enemyList.map(plain)],
+      snapshots: new Map(Array.from(snapshots, ([id, s]) => [id, {...s, sourceEndpoints: [...s.sourceEndpoints]}])),
+      queueId, gameId: currentGameId, evidence,
+    }, signal);
+    checkAnalysisSignal(signal);
+    publish();
+    return result.network;
+  };
   const teamEvidencePromise = Promise.all([
     loadTeamPartyEvidence(friendList, queueId),
     loadTeamPartyEvidence(enemyList, queueId),
   ] as const);
+  let loaded = 0;
   const snapshots = await mapWithConcurrency(
     players,
     HISTORY_CONCURRENCY,
-    (player) => loadPlayerHistory(player, queueId, localOnly),
-    (index) => {
+    (player) => loadPlayerHistory(player, queueId, localOnly, signal),
+    () => {
+      checkAnalysisSignal(signal);
       onProgress?.({
         stage: "cache",
-        completed: index + 1,
+        completed: ++loaded,
         total: players.length,
         message: "正在读取本地历史缓存",
       });
@@ -559,20 +578,7 @@ export const loadRecentTeamAnalysis = async (
     players.map((player, index) => [player.puuid, snapshots[index]]),
   );
   const initialTeamEvidence = await teamEvidencePromise;
-  activeSnapshotMap = snapshotMap;
-  activeTeamEvidence = initialTeamEvidence;
-
-  // 第一阶段先基于当前对局 + 最近 4 场完成开黑初筛，个人统计仍沿用
-  // 缓存中的近期样本；先使用空的举报结果，避免外部举报服务拖慢首屏。
-  applyTeamAnalysis(
-    friendList,
-    enemyList,
-    snapshotMap,
-    latestModerationMap || new Map(players.map((player) => [player.puuid, emptyModeration()])),
-    queueId,
-    currentGameId,
-    initialTeamEvidence,
-  );
+  const initialNetwork = await compute(snapshotMap, initialTeamEvidence);
   logger.info({
     tag: "recent.analysis",
     message: "近期分析阶段：缓存历史关系分析完成，待核验最新窗口",
@@ -585,44 +591,13 @@ export const loadRecentTeamAnalysis = async (
     message: "缓存历史关系已分析，正在核验当前模式最近5局",
   });
 
-  const hydrationEntries = (localOnly ? [] : players)
-    .map((player) => {
-      const modeKey = modeForQueue(queueId);
-      const entry = queueHydration.get(historyKey(player.puuid, modeKey));
-      if (!entry) {
-        return {
-          player,
-          request: hydratePlayerQueueHistory(
-            player,
-            modeKey,
-            [],
-            HISTORY_FRIEND_FALLBACK_LIMIT,
-          ),
-        };
-      }
-      if (entry.serverLimit >= HISTORY_FRIEND_FALLBACK_LIMIT) {
-        return { player, request: entry.request };
-      }
-      return {
-        player,
-        request: entry.request.then((result) =>
-          hydratePlayerQueueHistory(
-            player,
-            modeKey,
-            result.games,
-            HISTORY_FRIEND_FALLBACK_LIMIT,
-          ),
-        ),
-      };
-    })
-    .filter(
-      (
-        entry,
-      ): entry is {
-        player: RecentSumInfo;
-        request: Promise<QueueHydrationResult>;
-      } => entry !== null,
-    );
+  const hydrationEntries = (localOnly ? [] : players).map(player => {
+    const mode = modeForQueue(queueId);
+    const existing = queueHydration.get(historyKey(player.puuid, mode));
+    return { player, request: existing?.request ?? hydratePlayerQueueHistory(
+      player, mode, Array.from(snapshotMap.get(player.puuid)!.games.values()), HISTORY_FRIEND_FALLBACK_LIMIT, signal,
+    ) };
+  });
 
   if (hydrationEntries.length > 0) {
       onProgress?.({
@@ -638,6 +613,7 @@ export const loadRecentTeamAnalysis = async (
   const hydratedGamesPromise = Promise.all(
     hydrationEntries.map(async ({ player, request }) => {
       const hydratedResult = await request;
+      checkAnalysisSignal(signal);
       hydratedResultsByPlayer.set(player.puuid, hydratedResult);
       hydratedCount += 1;
       onProgress?.({
@@ -649,21 +625,8 @@ export const loadRecentTeamAnalysis = async (
     }),
   );
 
-  const moderationMap = await moderationPromise;
-  latestModerationMap = latestModerationMap || moderationMap;
-  // 举报记录完成后刷新最近 5 局初筛和已有的个人结果，不影响历史补全任务。
-  applyTeamAnalysis(
-    friendList,
-    enemyList,
-    snapshotMap,
-    latestModerationMap,
-    queueId,
-    currentGameId,
-    initialTeamEvidence,
-  );
-
   if (hydrationEntries.length === 0) {
-    const network = buildNetworkAnalysis(friendList, enemyList, snapshotMap);
+    const network = initialNetwork;
     logger.info({
       tag: "recent.analysis",
       message: "近期分析阶段：完成（无补全）",
@@ -679,6 +642,7 @@ export const loadRecentTeamAnalysis = async (
   }
 
   await hydratedGamesPromise;
+  checkAnalysisSignal(signal);
   const hydratedSnapshots = players.map((player, index) => {
       const initialSnapshot = snapshots[index];
       const hydratedResult = hydratedResultsByPlayer.get(player.puuid);
@@ -713,23 +677,7 @@ export const loadRecentTeamAnalysis = async (
   const hydratedSnapshotMap = new Map(
     players.map((player, index) => [player.puuid, hydratedSnapshots[index]]),
   );
-  buildHistoryEvidence(hydratedSnapshotMap, snapshotMap);
-  const hydratedTeamEvidence = await Promise.all([
-    loadTeamPartyEvidence(friendList, queueId),
-    loadTeamPartyEvidence(enemyList, queueId),
-  ] as const);
-  activeSnapshotMap = hydratedSnapshotMap;
-  activeTeamEvidence = hydratedTeamEvidence;
-  applyTeamAnalysis(
-    friendList,
-    enemyList,
-    hydratedSnapshotMap,
-    latestModerationMap || moderationMap,
-    queueId,
-    currentGameId,
-    hydratedTeamEvidence,
-  );
-  const network = buildNetworkAnalysis(friendList, enemyList, hydratedSnapshotMap);
+  const network = await compute(hydratedSnapshotMap, initialTeamEvidence);
   logger.info({
     tag: "recent.analysis",
     message: "近期分析阶段：已加载历史分析完成",

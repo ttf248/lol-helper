@@ -183,3 +183,18 @@ test('partial team evidence cannot replace a complete individual game', () => {
   assert.equal(preferCompleteGame(full,partial),full);
   assert.equal(preferCompleteGame(partial,full),full);
 });
+
+test('interactive tasks overtake queued work and cancelled tasks never start', async () => {
+  const {TaskQueue} = createLoader()('src/shared/services/taskQueue.ts');
+  const queue = new TaskQueue(1), gate = deferred(), order = [];
+  const controller = new AbortController();
+  const running = queue.schedule(0, () => gate.promise);
+  const low = queue.schedule(4, async () => order.push('low'));
+  const cancelled = queue.schedule(1, async () => order.push('cancelled'), controller.signal);
+  const high = queue.schedule(0, async () => order.push('high'));
+  controller.abort();
+  await assert.rejects(cancelled, { name: 'AbortError' });
+  gate.resolve();
+  await Promise.all([running, low, high]);
+  assert.deepEqual(order,['high','low']);
+});

@@ -1,3 +1,4 @@
+import { historyTasks } from "@/shared/services/taskQueue";
 import { Lru } from "@/utils/lru";
 import { RECENT_DEFAULT_GAME_COUNT, emptyModeration, hasParticipantRoster, sortGames, type NormalizedHistoryGame, type PlayerHistorySnapshot, uniqueGames } from "./analysisHistory";
 import { HistoryCoverageInfo, ModerationRecord, PlayerAnalysisProgress, PlayerModerationInfo, RecentSumInfo } from "@/recentMatch/utils/queryTypes";
@@ -39,6 +40,7 @@ const syncPlayerModeGames = async (
   modeKey: MatchModeKey,
   existingGames: NormalizedHistoryGame[],
   serverLimit = HISTORY_FRIEND_FALLBACK_LIMIT,
+  signal?: AbortSignal,
 ): Promise<{
   games: NormalizedHistoryGame[];
   source: string;
@@ -101,6 +103,7 @@ const syncPlayerModeGames = async (
 
   if (fullRequested) {
     // 只有确认当前模式有数据（或已有本地样本）后，才进入较慢的完整参与者链路。
+    signal?.throwIfAborted();
     const fullResult = await queryMatchHistoryFullWithSource(
       player.puuid,
       0,
@@ -164,6 +167,7 @@ export const hydratePlayerQueueHistory = (
   modeKey: MatchModeKey,
   existingGames: NormalizedHistoryGame[],
   serverLimit = HISTORY_FRIEND_FALLBACK_LIMIT,
+  signal?: AbortSignal,
 ): Promise<QueueHydrationResult> => {
   const key = historyKey(player.puuid, modeKey);
   const boundedServerLimit = Math.min(
@@ -177,12 +181,10 @@ export const hydratePlayerQueueHistory = (
 
   let request!: Promise<QueueHydrationResult>;
   request = (async (): Promise<QueueHydrationResult> => {
-    const synced = await syncPlayerModeGames(
-      player,
-      modeKey,
-      existingGames,
-      boundedServerLimit,
-    );
+    const synced = await historyTasks.schedule(2, () => syncPlayerModeGames(
+      player, modeKey, existingGames, boundedServerLimit, signal,
+    ), signal);
+    signal?.throwIfAborted();
     const games = synced.games;
     if (games.length > 0) {
       await cacheHistory({
@@ -240,7 +242,9 @@ export const loadPlayerHistory = async (
   player: RecentSumInfo,
   queueId: number,
   localOnly: boolean,
+  signal?: AbortSignal,
 ): Promise<PlayerHistorySnapshot> => {
+  signal?.throwIfAborted();
   const modeKey = modeForQueue(queueId);
   const key = historyKey(player.puuid, modeKey);
   const cached = historyCache.get(key);
@@ -254,10 +258,11 @@ export const loadPlayerHistory = async (
       modeKey,
       limit: HISTORY_CACHE_PAGE_SIZE,
     });
+    signal?.throwIfAborted();
     if (localOnly || cachedGames.length > 0) {
       // 本地样本与最新窗口分开处理，服务器仅同步最近一页；
       // 合并时通过 gameId 去重并让接口的完整 participant 覆盖旧缓存。
-      if (!localOnly) void hydratePlayerQueueHistory(player, modeKey, cachedGames);
+      if (!localOnly) void hydratePlayerQueueHistory(player, modeKey, cachedGames, HISTORY_FRIEND_FALLBACK_LIMIT, signal);
       const limitedGames = new Map(
         cachedGames.slice(0, HISTORY_CACHE_PAGE_SIZE).map((game) => [
           game.gameId,
@@ -289,7 +294,7 @@ export const loadPlayerHistory = async (
         .map((match, index) => quickMatchToGame(match, player, index)),
     );
     if (quickGames.length > 0) {
-      void hydratePlayerQueueHistory(player, modeKey, quickGames);
+      void hydratePlayerQueueHistory(player, modeKey, quickGames, HISTORY_FRIEND_FALLBACK_LIMIT, signal);
       return {
         puuid: player.puuid,
         games: new Map(quickGames.map((game) => [game.gameId, game])),
@@ -303,7 +308,7 @@ export const loadPlayerHistory = async (
 
     // 没有首屏摘要时也不要让一个玩家阻塞其它玩家的最近 10 场分析。
     // 由统一的后台任务异步基于本地缓存刷新整队分析。
-    void hydratePlayerQueueHistory(player, modeKey, []);
+    void hydratePlayerQueueHistory(player, modeKey, [], HISTORY_FRIEND_FALLBACK_LIMIT, signal);
     return {
       puuid: player.puuid,
       games: new Map(),
@@ -376,6 +381,7 @@ export const loadModerationMap = async (
   players: RecentSumInfo[],
   allowRemote = true,
   onUpdated?: (updatedMap: Map<string, PlayerModerationInfo>) => void,
+  signal?: AbortSignal,
 ): Promise<Map<string, PlayerModerationInfo>> => {
   const result = new Map<string, PlayerModerationInfo>();
   players.forEach((player) => result.set(player.puuid, emptyModeration()));
@@ -395,9 +401,9 @@ export const loadModerationMap = async (
     const row = rows.find(r => r.summonerId === player.summonerId);
     if (row) result.set(player.puuid, row);
   }
-  if (allowRemote && canRefreshModeration()) void (async () => {
+  if (!signal?.aborted && allowRemote && canRefreshModeration()) void (async () => {
     const haterList = await new BlackList().querySumDetails(sumIds, false);
-    if (!haterList) return;
+    if (!haterList || signal?.aborted) return;
     const updated = new Map<number, PlayerModerationInfo>();
     const updatedByPuuid = new Map(result);
     for (const player of players) {
