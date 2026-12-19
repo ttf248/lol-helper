@@ -342,6 +342,36 @@ mod tests {
     }
     #[tokio::test]
     #[ignore = "requires a disposable PostgreSQL database"]
+    async fn roster_query_plan() {
+        let url = std::env::var("FRANK_QA_DATABASE_URL").unwrap();
+        let db = DatabaseState::from_url(Some(url));
+        db.ensure_schema().await.unwrap();
+        let mut client = db.require_client().await.unwrap();
+        let tx = client.transaction().await.unwrap();
+        tx.batch_execute("
+            INSERT INTO matches(game_id, queue_id, mode_key, game_creation, source)
+            SELECT i, 420, 'ranked', i, 'qa' FROM generate_series(10001,15000) AS i;
+            INSERT INTO match_participants(game_id, puuid, team_id, champion_id, position, win)
+            SELECT i, CASE WHEN j = 0 THEN 'player-' || ((i-10001)/500)
+                           ELSE 'other-' || i || '-' || j END,
+                   CASE WHEN j < 5 THEN 100 ELSE 200 END, j+1, 'TOP', j < 5
+              FROM generate_series(10001,15000) AS i CROSS JOIN generate_series(0,9) AS j;
+            ANALYZE matches;
+            ANALYZE match_participants;
+        ").await.unwrap();
+        let players: Vec<_> = (0..10).map(|i| format!("player-{i}")).collect();
+        let sql = format!("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) {}", include_str!("database/roster.sql"));
+        let row = tx.query_one(&sql, &[&players, &"ranked", &None::<i32>, &500_i64, &0_i64]).await.unwrap();
+        let result: Value = row.get(0);
+        let plan = &result[0]["Plan"];
+        assert_eq!(plan["Actual Rows"], 5000);
+        println!("roster 5000 games, 50000 participants: {} ms, {} shared hits, {} temp blocks",
+            result[0]["Execution Time"], plan["Shared Hit Blocks"], plan["Temp Written Blocks"]);
+        tx.rollback().await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a disposable PostgreSQL database"]
     async fn roster_history_limits_each_player_before_deduplication() {
         let url = std::env::var("FRANK_QA_DATABASE_URL").unwrap();
         let db = DatabaseState::from_url(Some(url));

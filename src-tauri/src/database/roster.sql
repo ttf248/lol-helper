@@ -20,31 +20,24 @@ WITH selected_matches AS (
         ORDER BY m.game_creation DESC, m.game_id DESC
         LIMIT $4 OFFSET $5
     ) AS page
+    ORDER BY page.game_creation DESC, page.game_id DESC
 )
 SELECT selected_matches.game_id, selected_matches.game_creation,
        selected_matches.queue_id, selected_matches.mode_key,
        selected_matches.source,
        EXISTS(SELECT 1 FROM game_details d WHERE d.game_id = selected_matches.game_id) AS detail_available,
-       COALESCE(
-           jsonb_agg(
-               jsonb_build_object(
-                   'puuid', p.puuid,
-                   'summonerId', p.summoner_id,
-                   'summonerName', p.summoner_name,
-                   'teamId', p.team_id,
-                   'championId', p.champion_id,
-                   'position', p.position,
-                   'kills', p.kills,
-                   'deaths', p.deaths,
-                   'assists', p.assists,
-                   'win', p.win
-               ) ORDER BY p.puuid
-           ) FILTER (WHERE p.puuid IS NOT NULL),
-           '[]'::jsonb
-       ) AS participants
+       roster.participants
 FROM selected_matches
-JOIN match_participants p ON p.game_id = selected_matches.game_id
-GROUP BY selected_matches.game_id, selected_matches.game_creation,
-         selected_matches.queue_id, selected_matches.mode_key,
-         selected_matches.source
+CROSS JOIN LATERAL (
+    SELECT json_agg(roster_row) AS participants
+    FROM (
+        SELECT p.puuid, p.summoner_id AS "summonerId",
+               p.summoner_name AS "summonerName", p.team_id AS "teamId",
+               p.champion_id AS "championId", p.position,
+               p.kills, p.deaths, p.assists, p.win
+        FROM match_participants p
+        WHERE p.game_id = selected_matches.game_id
+        ORDER BY p.puuid
+    ) AS roster_row
+) AS roster
 ORDER BY selected_matches.game_creation DESC, selected_matches.game_id DESC
