@@ -2,6 +2,7 @@
 import { emitTo } from "@tauri-apps/api/event";
 import { Window } from "@tauri-apps/api/window";
 import { fourPlusOne } from "../utils/panel";
+import { computeTeamSummary, resolveVisiblePlayerChips } from "@/shared/domain/teamMetrics";
 import { assetPlaceholder } from "@/utils/assetUrl";
 import { computed, ref } from "vue";
 import { NAvatar, NButton, NCard, NResult, NPopover, NTag } from "naive-ui";
@@ -96,14 +97,6 @@ const positionHeroSummary = (position: PositionRecentStats) =>
     )
     .join(" · ");
 
-const shouldShowHistoryStatus = (status?: RecentHistoryStatus) =>
-  status !== undefined && status.kind !== "ready";
-
-const historyStatusLabel = (status?: RecentHistoryStatus) => {
-  if (!status) return "";
-  return initialStatusLabel(status.kind, status.title);
-};
-
 const historySourceLabel = (source: string) =>
   sharedHistorySourceLabel(source);
 
@@ -179,20 +172,9 @@ const selectedPlayerGroup = computed(() =>
 );
 
 const teamInsight = computed(() => {
-  const analyzed = analyzedPlayers.value;
-  const totalGames = analyzed.reduce(
-    (total, player) => total + (player.recentAnalysis?.actualGames || 0),
-    0,
-  );
-  const totalWins = analyzed.reduce(
-    (total, player) => total + (player.recentAnalysis?.wins || 0),
-    0,
-  );
+  const summary = computeTeamSummary(sumList);
   const ranked = rankedPlayers.value;
   const risk = ranked[ranked.length - 1] || null;
-  // 跨对局预警：基于已分析数据派生可操作提示。
-  // 当前实现两条：对方 4-黑+路人 / 我方单人近期胜率过低。
-  // 注意：本派生只在 team-panel 里渲染一次，避免重复。
   const warnings = [] as { level: "warn" | "danger"; text: string }[];
   for (const group of teamGroups.value) {
     if (partyIsFourPlusOne(group)) {
@@ -216,11 +198,11 @@ const teamInsight = computed(() => {
     });
   }
   return {
-    analyzed: analyzed.length,
-    total: sumList.length,
-    totalGames,
-    totalWins,
-    winRate: totalGames > 0 ? (totalWins / totalGames) * 100 : null,
+    analyzed: summary.analyzedPlayers,
+    total: summary.totalPlayers,
+    totalGames: summary.totalGames,
+    totalWins: summary.totalWins,
+    winRate: summary.weightedWinRate,
     best: ranked[0] || null,
     risk,
     groups: teamGroups.value,
@@ -229,18 +211,32 @@ const teamInsight = computed(() => {
 });
 
 const playerChips = computed(() => new Map(sumList.map(player => {
-  const chips = [];
-  if (shouldShowHistoryStatus(player.historyStatus)) {
-    const status = player.historyStatus!;
-    chips.push({label: historyStatusLabel(status), detail: status.detail, style: `history-status-${status.kind}`});
-  }
   const party = groupForPlayer(player.puuid);
-  if (party) chips.push({label: party.title, detail: `${party.title} · ${partyGroupTeammates(party.group, player.puuid)}`, style: "status-chip-party"});
-  const reports = player.recentAnalysis?.moderation;
-  if (reports?.reportCount) {
-    const label = reports.marked ? "黑名单" : "举报";
-    chips.push({label, detail: `${label} · ${reports.reportCount} 次举报`, style: ""});
-  }
+  const chips = resolveVisiblePlayerChips(
+    player,
+    party
+      ? {
+          groupKey: party.title,
+          title: party.title,
+          detail: `${party.title} · ${partyGroupTeammates(party.group, player.puuid)}`,
+        }
+      : null,
+    {
+      suppressCacheFallback: true,
+      statusLabel: (kind, title) => initialStatusLabel(kind as RecentHistoryStatus["kind"], title ?? ""),
+    },
+  ).map((chip) => ({
+    label: chip.label,
+    detail: chip.detail,
+    style:
+      chip.tone === "party"
+        ? "status-chip-party"
+        : chip.tone === "danger"
+          ? "history-status-error"
+          : chip.tone === "warn"
+            ? "history-status-cache-fallback"
+            : "history-status-loading",
+  }));
   return [player.puuid, chips] as const;
 })));
 </script>

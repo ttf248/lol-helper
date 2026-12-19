@@ -18,14 +18,14 @@ import {
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
 import { readConfigSetting, saveConfigSetting } from "@/background/utils/config";
 import { queryGameType } from "@/lcu/utils";
-import type { teamWinRate } from "../utils/panel";
+import type { TeamWinRateSummary } from "@/shared/domain/teamMetrics";
 import { ConfigSettingTypes } from "@/background/types";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import BrandLockup from "@/components/BrandLockup.vue";
 import { RecentMatchLoadingState } from "@/recentMatch/utils/queryTypes";
 
 const { winCount, queueId, replayGameId, loadingState, historySourceLabels } = defineProps<{
-	winCount: { friend: ReturnType<typeof teamWinRate>; enemy: ReturnType<typeof teamWinRate> };
+	winCount: { friend: TeamWinRateSummary; enemy: TeamWinRateSummary };
 	queueId: number; replayGameId: number | null;
 	analysisLoading: boolean;
 	loadingState: RecentMatchLoadingState;
@@ -39,10 +39,10 @@ const config: ConfigSettingTypes = reactive(
 const isModalOpen = ref(false);
 const comparison = computed(() => {
     const {friend, enemy} = winCount;
-    if (friend.rate === null || enemy.rate === null) return {width: 50, label: "样本不足"};
-    const total = friend.rate + enemy.rate;
-    return { width: total ? friend.rate / total * 100 : 50,
-        label: friend.rate === enemy.rate ? "双方胜率持平" : friend.rate > enemy.rate ? "友方近期胜率较高" : "敌方近期胜率较高" };
+    if (friend.weightedWinRate === null || enemy.weightedWinRate === null) return {width: 50, label: "样本不足"};
+    const total = friend.weightedWinRate + enemy.weightedWinRate;
+    return { width: total ? friend.weightedWinRate / total * 100 : 50,
+        label: friend.weightedWinRate === enemy.weightedWinRate ? "双方胜率持平" : friend.weightedWinRate > enemy.weightedWinRate ? "友方近期胜率较高" : "敌方近期胜率较高" };
 });
 
 const loadingPercent = computed(() => {
@@ -117,35 +117,26 @@ const changeConfig = () => {
 			<div class="team-win-summary">
                 <n-tag size="small">{{ replayGameId ? `离线复盘视角 · 对局 #${replayGameId}` : queryGameType(queueId) }}</n-tag>
                 <div class="comparison" :title="comparison.label" :aria-label="comparison.label">
-                    <div><span class="ally">友方 {{ winCount.friend.rate?.toFixed(1) ?? "—" }}% ({{winCount.friend.wins}}/{{winCount.friend.games}})</span>
-                    <span class="enemy">敌方 {{ winCount.enemy.rate?.toFixed(1) ?? "—" }}% ({{winCount.enemy.wins}}/{{winCount.enemy.games}})</span></div>
+                    <div><span class="ally">友方 {{ winCount.friend.weightedWinRate !== null ? winCount.friend.weightedWinRate.toFixed(1) : "—" }}% ({{winCount.friend.totalWins}}/{{winCount.friend.totalGames}})</span>
+                    <span class="enemy">敌方 {{ winCount.enemy.weightedWinRate !== null ? winCount.enemy.weightedWinRate.toFixed(1) : "—" }}% ({{winCount.enemy.totalWins}}/{{winCount.enemy.totalGames}})</span></div>
                     <div class="rate-bar"><i :style="{width: comparison.width + '%'}" /></div>
                 </div>
 				<n-tag
 					class="dashboard-loading"
 					:bordered="false"
 					:type="loadingState.stage === 'error' ? 'error' : loadingState.stage === 'done' ? 'success' : 'warning'"
-					:title="loadingState.detail"
+					:title="historySourceLabels.length ? `${loadingState.detail}\n接口：${historySourceLabels.join('、')}` : loadingState.detail"
 				>
 					{{ loadingState.message }}
 					<span v-if="loadingState.total > 0">
 						· {{ loadingState.completed }}/{{ loadingState.total }}
 					</span>
 				</n-tag>
-				<n-tag
-					v-if="historySourceLabels.length"
-					class="dashboard-source"
-					:bordered="false"
-					type="info"
-					:title="`本局历史服务器接口：${historySourceLabels.join('、')}`"
-				>
-					接口：{{ historySourceLabels.join("、") }}
-				</n-tag>
 			</div>
 		</div>
 
 		<div class="dashboard-actions">
-			<n-button-group size="large">
+			<n-button-group size="small">
 				<n-button
 					:focusable="false"
 					aria-label="查看使用提示"

@@ -24,7 +24,8 @@ const MatchContent = defineAsyncComponent(
 import MatchDetails from "@/queryMatch/utils/matchDetails";
 import { ParticipantsInfo } from "@/queryMatch/utils/MatchDetail";
 import { NDrawer, NResult, NSkeleton, NButton, NSpin } from "naive-ui";
-import { replayRoster, resolvePanelRoster, teamWinRate } from "./utils/panel";
+import { replayRoster, resolvePanelRoster } from "./utils/panel";
+import { computeTeamSummary } from "@/shared/domain/teamMetrics";
 import { readLocalSumInfo } from "@/utils/localSumInfo";
 import { assetUrl } from "@/utils/assetUrl";
 import { getCachedSessionByLcuGameId, getCachedGameDetail, type CachedSessionPlayerPick } from "./utils/databaseCache";
@@ -57,7 +58,10 @@ const detailLoading = ref(false);
 const friendList: Ref<RecentSumInfo[]> = ref([]);
 const enemyList: Ref<RecentSumInfo[]> = ref([]);
 const queueId: Ref<number> = ref(0);
-const winCount = computed(() => ({ friend: teamWinRate(friendList.value), enemy: teamWinRate(enemyList.value) }));
+const winCount = computed(() => ({
+    friend: computeTeamSummary(friendList.value),
+    enemy: computeTeamSummary(enemyList.value),
+}));
 const recentAnalysisLoading = ref(false);
 const isNetworkModal = ref(false);
 const networkAnalysis: Ref<RecentNetworkAnalysis | null> = ref(null);
