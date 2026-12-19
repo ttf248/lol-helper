@@ -264,6 +264,27 @@ with sync_playwright() as pw:
         replay.locator(".n-drawer:visible").first.wait_for(state="hidden")
         assert replay.locator(".team-player").count() == 10
         print("replay: latest of ten rapid switches rendered", flush=True)
+        rounds = int(os.getenv("FRANK_UI_REPLAYS", "0"))
+        if rounds:
+            cdp = context.new_cdp_session(replay)
+            for i in range(rounds):
+                game_id = 11000 + i
+                before = replay.evaluate("window.__workerResults")
+                replay.evaluate("""id => window.__TAURI_INTERNALS__.invoke('plugin:event|emit', {
+                    event:'load_replay_game', payload:id,
+                })""", game_id)
+                replay.wait_for_function("""([id, before]) => document.body.textContent.includes('#' + id) &&
+                    window.__workerResults > before && document.querySelectorAll('.team-player').length === 10 &&
+                    document.querySelector('.dashboard-loading')?.textContent.includes('10/10')""",
+                    arg=[game_id, before], timeout=15000)
+                if (i + 1) % 10 == 0 or i == rounds - 1:
+                    replay.wait_for_timeout(350)
+                    cdp.send("HeapProfiler.collectGarbage")
+                    heap = cdp.send("Runtime.getHeapUsage")["usedSize"] / 1048576
+                    dom = cdp.send("Memory.getDOMCounters")
+                    print(f"Replay {i+1}: heap={heap:.2f} MiB, DOM={dom}, workers={len(replay.workers)}", flush=True)
+                    assert len(replay.workers) <= 1, "stale analysis workers"
+            cdp.detach()
         session = context.new_page()
         session.on("pageerror", lambda e: errors.append(str(e)))
         session.goto(base + "/src/main/index.html")

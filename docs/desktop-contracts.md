@@ -51,6 +51,6 @@
 
 ## 4. 回归测试基线
 
-- `pnpm test`：87 项 Node 单元测试通过。
-- `cargo test --manifest-path src-tauri/Cargo.toml`：12 项默认 Rust 单元测试通过（另有 4 项默认跳过，隔离环境下共通过 16 项）。
+- `pnpm test`：92 项 Node 单元测试通过。
+- `cargo test --manifest-path src-tauri/Cargo.toml`：12 项默认 Rust 单元测试通过（另有 5 项默认跳过，隔离环境验证其中 4 项，在线 LCU 测试单独运行）。
 - `pnpm exec vue-tsc --noEmit` & `pnpm run build`：零错误通过。
