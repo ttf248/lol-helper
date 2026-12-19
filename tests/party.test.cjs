@@ -1151,3 +1151,13 @@ test('roster matchups mirror wins and exclude games on the same team', () => {
   assert.deepEqual(scores(enemies[0]), [[1, 0, 1], [1, 0, 1]]);
   assert.deepEqual(scores(enemies[1]), [[2, 1, 2], [2, 1, 2]]);
 });
+
+test('partial roster pages cannot hide a complete recent game from another player', () => {
+  const complete = [1, 2, 3, 4].map(id => fullGame(id));
+  const partial = complete.map(game => ({ ...game, participants: game.participants.slice(0, 1) }));
+  const snapshots = new Map([['p0', snapshot(partial)], ['p1', snapshot(complete)]]);
+  for (const local of [new Map(), snapshot(partial).games]) {
+    assert.equal(analytics.getTeamPartyCoverage([player(0)], snapshots, null, local).status, 'ready');
+  }
+  assert.equal(analytics.getTeamPartyCoverage([player(0)], new Map([['p0', snapshot(partial)]]), null, new Map()).status, 'insufficient');
+});

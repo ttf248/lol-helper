@@ -79,7 +79,7 @@ const getTeamPartyCoverage = (
   currentGame: NormalizedHistoryGame | null,
   localTeamEvidence?: Map<number, NormalizedHistoryGame>,
 ): NonNullable<PlayerRecentAnalysis["partyCoverage"]> => {
-  const evidence = localTeamEvidence || buildHistoryEvidence(snapshots);
+  const evidence = buildHistoryEvidence(snapshots);
   const ready = team.length > 0 && team.every((player) => {
     const snapshot = snapshots.get(player.puuid);
     if (!snapshot?.recentHistoryVerified) return false;
@@ -87,9 +87,10 @@ const getTeamPartyCoverage = (
       .filter((game) => !currentGame || !isCurrentMatchGame(game, currentGame))
       .sort((a, b) => b.gameCreation - a.gameCreation || b.gameId - a.gameId)
       .slice(0, PARTY_RECENT_MATCH_COUNT - 1);
-    return window.length === PARTY_RECENT_MATCH_COUNT - 1 && window.every((game) =>
-      historyGameQuality(preferCompleteGame(evidence.get(game.gameId), game)) === "complete",
-    );
+    return window.length === PARTY_RECENT_MATCH_COUNT - 1 && window.every((game) => {
+      const shared = preferCompleteGame(evidence.get(game.gameId), game);
+      return historyGameQuality(preferCompleteGame(localTeamEvidence?.get(game.gameId), shared)) === "complete";
+    });
   });
   return {
     status: ready ? "ready" : "insufficient",
