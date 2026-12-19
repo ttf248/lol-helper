@@ -1001,3 +1001,48 @@ test('T16: 预计算 pairCounts 与算法内自计算结果一致', () => {
     assert.equal(s.confidenceScore, a.confidenceScore);
   }
 });
+
+test('partyScoring separates consecutive prefix from full observed ratio when latest game is solo', () => {
+  const now = Date.now();
+  const members = [player(0), player(1)];
+  const shared = [fullGame(2, now - 2 * 3600e3), fullGame(3, now - 3 * 3600e3), fullGame(4, now - 4 * 3600e3)];
+  const latestSolo = {
+    ...fullGame(1, now - 3600e3),
+    participants: [fullGame(1).participants[0]],
+  };
+  const evidence = shared.map(g => ({ gameId: g.gameId, gameCreation: g.gameCreation, isCurrentMatch: false }));
+  const brokenPrefixScore = scoring.scorePartyEvidence(members, evidence, [latestSolo, ...shared], now);
+  const fullPrefixScore = scoring.scorePartyEvidence(members, evidence, shared, now);
+  assert.ok(brokenPrefixScore.stabilityScore < fullPrefixScore.stabilityScore);
+  // With a non-shared older game in between two shared segments, windowRatio should remain higher than prefix-only
+  const g5 = fullGame(5, now - 5 * 3600e3);
+  const g6 = fullGame(6, now - 6 * 3600e3);
+  const gapSolo = { ...fullGame(4, now - 4 * 3600e3), participants: [fullGame(4).participants[0]] };
+  const splitEvidence = [fullGame(2, now - 2 * 3600e3), g5, g6].map(g => ({
+    gameId: g.gameId, gameCreation: g.gameCreation, isCurrentMatch: false,
+  }));
+  const withTrailingShared = scoring.scorePartyEvidence(members, splitEvidence, [fullGame(2, now - 2 * 3600e3), gapSolo, g5, g6], now);
+  const withoutTrailingShared = scoring.scorePartyEvidence(members, splitEvidence.slice(0, 1), [fullGame(2, now - 2 * 3600e3), gapSolo, { ...g5, participants: [g5.participants[0]] }, { ...g6, participants: [g6.participants[0]] }], now);
+  assert.ok(withTrailingShared.stabilityScore > withoutTrailingShared.stabilityScore);
+});
+
+test('older consecutive 2-game run for 3-stack still triggers consecutive relaxation', () => {
+  const now = Date.now();
+  const A = fixtures.CORE_PUUIDS.player;
+  const B = fixtures.CORE_PUUIDS.uzi;
+  const C = fixtures.CORE_PUUIDS.solo;
+  const trio = [A, B, C];
+  const gOld1 = fixtures.makeHexAramTeam({ gameId: 14001, gameCreation: now - 4 * 3600e3, ownPuuids: trio });
+  const gOld2 = fixtures.makeHexAramTeam({ gameId: 14002, gameCreation: now - 3 * 3600e3, ownPuuids: trio });
+  const gGap = fixtures.makeHexAramTeam({ gameId: 14003, gameCreation: now - 2 * 3600e3, ownPuuids: [A, 'solo-x1', 'solo-x2', 'solo-x3', 'solo-x4'] });
+  const gNew = fixtures.makeHexAramTeam({ gameId: 14004, gameCreation: now - 1 * 3600e3, ownPuuids: trio });
+  const players = trio.map((puuid, i) => fixtures.playerFromPuuid(puuid, `t-${i}`));
+  const snapshots = new Map([
+    [players[0].puuid, fixtures.snapshot([gOld1, gOld2, gGap, gNew])],
+    [players[1].puuid, fixtures.snapshot([gOld1, gOld2, gNew])],
+    [players[2].puuid, fixtures.snapshot([gOld1, gOld2, gNew])],
+  ]);
+  const structures = analytics.buildPartyGroupsStructure(players, snapshots, { cohesionPairThreshold: Infinity });
+  const size3 = structures.find(s => s.members.length === 3);
+  assert.ok(size3, 'older consecutive pair should satisfy consecutive relaxation');
+});

@@ -378,8 +378,16 @@ export const buildPartyGroupsStructure = (
   const now = Date.now();
   const evidenceIndex = options.evidence || buildHistoryEvidence(snapshots);
   // 当前局仅供显式近期窗口使用，不进入共享历史证据。
-  const current = Array.from(snapshots.values()).flatMap((s) => Array.from(s.games.values()))
-    .find((game) => game.source === CURRENT_MATCH_SOURCE);
+  let current: NormalizedHistoryGame | undefined;
+  for (const snapshot of snapshots.values()) {
+    for (const game of snapshot.games.values()) {
+      if (game.source === CURRENT_MATCH_SOURCE) {
+        current = game;
+        break;
+      }
+    }
+    if (current) break;
+  }
   const allGames = new Map(evidenceIndex);
   if (current) allGames.set(current.gameId, current);
   const memberships = buildPartyMembership(players, allGames);
@@ -506,39 +514,32 @@ export const buildPartyGroupsStructure = (
           games >= consecutiveThreshold &&
           evidence.length >= consecutiveThreshold
         ) {
-          // 取时间戳最近的连续 N 场 evidence
+          // 按时间戳降序扫描滑动窗口，只要存在任意连续 N 场对所有成员都连续即可
           const sortedEvidence = [...evidence].sort(
             (left, right) => right.gameCreation - left.gameCreation,
           );
-          const topN = sortedEvidence.slice(0, consecutiveThreshold);
-          const distinctIds = new Set(topN.map((item) => item.gameId));
-          if (distinctIds.size >= consecutiveThreshold) {
-            // 检查这 N 场之间对每个成员都没有"其他对局"
+          for (let start = 0; start <= sortedEvidence.length - consecutiveThreshold; start += 1) {
+            const window = sortedEvidence.slice(start, start + consecutiveThreshold);
+            const windowGameIds = new Set(window.map((item) => item.gameId));
+            if (windowGameIds.size < consecutiveThreshold) continue;
+            const minCreation = window[window.length - 1].gameCreation;
+            const maxCreation = window[0].gameCreation;
             let allConsecutive = true;
             outerConsecutive: for (const member of group) {
               const snapshot = snapshots.get(member.puuid);
               if (!snapshot) continue;
-              const memberGameIds = new Set(topN.map((item) => item.gameId));
               for (const game of snapshot.games.values()) {
-                if (memberGameIds.has(game.gameId)) continue;
-                // game 不在连续 N 场里，但 gameCreation 在 N 场范围内
-                // 视为成员在 N 场之间打过其他对局 → 破坏连续性
-                const minCreation = Math.min(
-                  ...topN.map((item) => item.gameCreation),
-                );
-                const maxCreation = Math.max(
-                  ...topN.map((item) => item.gameCreation),
-                );
-                if (
-                  game.gameCreation > minCreation &&
-                  game.gameCreation < maxCreation
-                ) {
+                if (windowGameIds.has(game.gameId)) continue;
+                if (game.gameCreation > minCreation && game.gameCreation < maxCreation) {
                   allConsecutive = false;
                   break outerConsecutive;
                 }
               }
             }
-            if (allConsecutive) passesFallback = true;
+            if (allConsecutive) {
+              passesFallback = true;
+              break;
+            }
           }
         }
 

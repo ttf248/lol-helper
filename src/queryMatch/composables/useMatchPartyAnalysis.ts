@@ -13,7 +13,7 @@ import { Lru } from "@/utils/lru";
 import type { PartyGroupAnalysis, RecentSumInfo } from "@/recentMatch/utils/queryTypes";
 import type { NormalizedHistoryGame } from "@/recentMatch/utils/analysisHistory";
 import { modeForQueue } from "@/recentMatch/utils/matchMode";
-import { getCachedTeamHistory } from "@/recentMatch/utils/databaseCache";
+import { getCachedTeamHistory, getDatabaseCacheRevision } from "@/recentMatch/utils/databaseCache";
 import { buildPartyGroupsStructure, applyPartyGroupOverlay, computePairCounts } from "@/recentMatch/utils/playerAndPartyStats";
 import { selectPrimaryPartyGroups } from "@/recentMatch/utils/partyPresentation";
 import { logger } from "@/utils/logger";
@@ -30,7 +30,7 @@ const toRecentSumInfo = (summoner: SummonerDetailInfo): RecentSumInfo | null => 
   if (!summoner.puuid || !summoner.name) return null;
   return {
     puuid: summoner.puuid,
-    summonerId: summoner.accountId || 0,
+    summonerId: 0,
     summonerName: summoner.name,
     championUrl: summoner.champImgUrl,
     champId: 0,
@@ -63,6 +63,7 @@ const buildSnapshot = (
  * 模块级缓存：同 gameId 复用上次结果，切换最近 N 场列表时无需重复读 PG。
  * 实际对局信息变了（按 gameId 切对局）就重新计算。
  */
+let lastCacheRevision = -1;
 const matchPartyCache = new Lru<number, PartyGroupAnalysis[]>(50);
 
 /**
@@ -88,11 +89,13 @@ const analysisResultCache = new Lru<string, PartyGroupAnalysis[]>(50);
  */
 const computeSnapshotIdentity = (
   snapshots: Map<string, MatchPlayerHistorySnapshot>,
+  modeKey: string,
+  excludeGameId: number,
 ): string => {
-  const parts: string[] = [];
+  const parts: string[] = [`mode=${modeKey}`, `exclude=${excludeGameId}`];
   const sortedPuuids = Array.from(snapshots.keys()).sort();
   for (const puuid of sortedPuuids) {
-    const gameIds = Array.from(snapshots.get(puuid)?.games.keys() ?? []).sort();
+    const gameIds = Array.from(snapshots.get(puuid)?.games.keys() ?? []).sort((a, b) => a - b);
     parts.push(`${puuid}:${gameIds.join(",")}`);
   }
   return parts.join(";");
@@ -141,6 +144,13 @@ export const loadMatchPartyAnalysis = async (
   gameId: number,
 ): Promise<PartyGroupAnalysis[]> => {
   if (!Number.isFinite(gameId) || gameId <= 0) return [];
+  const revision = getDatabaseCacheRevision();
+  if (revision !== lastCacheRevision) {
+    lastCacheRevision = revision;
+    matchPartyCache.clear();
+    analysisSnapshotCache.clear();
+    analysisResultCache.clear();
+  }
   const cached = matchPartyCache.get(gameId);
   if (cached) return cached;
 
@@ -148,9 +158,10 @@ export const loadMatchPartyAnalysis = async (
   const teams = [teamOne, teamTwo].map(team => team.map(toRecentSumInfo).filter((p): p is RecentSumInfo => p !== null));
   const groups = await Promise.all(teams.map(async players => {
     if (players.length < MIN_PLAYERS_FOR_PARTY) return [];
-    const games = await getCachedTeamHistory({ puuids: players.map(p => p.puuid), modeKey, limit: CACHED_HISTORY_LIMIT });
+    const games = (await getCachedTeamHistory({ puuids: players.map(p => p.puuid), modeKey, limit: CACHED_HISTORY_LIMIT }))
+      .filter(g => g.gameId !== gameId);
     const snapshots = new Map(players.map(p => [p.puuid, buildSnapshot(games.filter(g => g.participants.some(member => member.puuid === p.puuid)))]));
-    const identity = computeSnapshotIdentity(snapshots);
+    const identity = computeSnapshotIdentity(snapshots, modeKey, gameId);
     const cached = analysisResultCache.get(identity);
     if (cached) return cached;
     const pairCounts = analysisSnapshotCache.get(identity)?.pairCounts ?? computePairCounts(players, buildAllGamesForPairCounts(snapshots));

@@ -34,25 +34,30 @@ export const scorePartyEvidence = (
   const observed = observedGames.filter((game) => game.source !== "current-match" &&
     members.some((member) => findPlayerParticipant(game, member)))
     .sort((a, b) => b.gameCreation - a.gameCreation || b.gameId - a.gameId);
-  const latestGameAt = Math.max(0, ...historical.map((item) => item.gameCreation));
+  let latestGameAt = 0;
+  let weightedGames = 0;
+  let recentGames = 0;
+  const recentCutoff = now - 30 * DAY_MS;
+  for (const item of historical) {
+    if (item.gameCreation > latestGameAt) latestGameAt = item.gameCreation;
+    weightedGames += 2 ** (-Math.max(0, (now - item.gameCreation) / DAY_MS) / 30);
+    if (item.gameCreation >= recentCutoff) recentGames += 1;
+  }
   const age = latestGameAt ? Math.max(0, (now - latestGameAt) / DAY_MS) : Infinity;
   const decay = 2 ** (-age / 30);
-  const weightedGames = historical.reduce((sum, item) =>
-    sum + 2 ** (-Math.max(0, (now - item.gameCreation) / DAY_MS) / 30), 0);
-  const recentGames = historical.filter((item) => item.gameCreation >= now - 30 * DAY_MS).length;
-  const recentObserved = observed.filter((game) => game.gameCreation >= now - 30 * DAY_MS);
+  const recentObserved = observed.filter((game) => game.gameCreation >= recentCutoff);
   const ratio = recentObserved.length ? Math.min(1, recentGames / recentObserved.length) : 0;
-  // 窗口内 evidence 占比与最长连续前缀并存：单场路人不再把分数归零。
+  // 连续前缀从最新一场开始遇到第一场未同队即停止；
+  // 窗口占比独立统计，避免单场路人将占比一并归零或误把更早连续段当成前缀。
   let longestConsecutivePrefix = 0;
+  let prefixEnded = false;
   let evidenceInWindow = 0;
   for (const game of observed) {
     if (ids.has(game.gameId)) {
-      longestConsecutivePrefix += 1;
       evidenceInWindow += 1;
-    } else if (longestConsecutivePrefix > 0) {
-      // 只在已经进入连续段后，遇到第一场路人就停止连续计数；
-      // ratioInWindow 继续累加，以反映"4 黑 + 1 路人"仍属于稳定组队。
-      break;
+      if (!prefixEnded) longestConsecutivePrefix += 1;
+    } else {
+      prefixEnded = true;
     }
   }
   const windowRatio = observed.length ? evidenceInWindow / observed.length : 0;
