@@ -1,7 +1,10 @@
 name: Publish Release
 
 on:
+  workflow_dispatch:
   push:
+    branches:
+      - main
     tags:
       - "v*"
 
@@ -9,7 +12,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.repository }}
   cancel-in-progress: false
 
 jobs:
@@ -41,7 +44,7 @@ jobs:
         with:
           workspaces: src-tauri -> target
 
-      - name: Check release tag and app versions
+      - name: Check release source and app versions
         shell: pwsh
         run: |
           $packageVersion = (Get-Content package.json -Raw | ConvertFrom-Json).version
@@ -51,8 +54,12 @@ jobs:
             throw "package.json ($packageVersion) and tauri.conf.json ($tauriVersion) versions must match."
           }
 
-          if ($env:GITHUB_REF_NAME -ne "v$tauriVersion") {
+          if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -ne "v$tauriVersion") {
             throw "Release tag must be v$tauriVersion to match the application version."
+          }
+
+          if ($env:GITHUB_REF_TYPE -eq "branch" -and $env:GITHUB_REF_NAME -ne "main") {
+            throw "Releases must be built from the main branch."
           }
 
       - name: Install frontend dependencies
@@ -63,9 +70,10 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          tagName: ${{ github.ref_name }}
-          releaseName: LOL Helper ${{ github.ref_name }}
-          releaseBody: Windows x64 installers built automatically from this version tag.
+          tagName: v__VERSION__
+          releaseName: LOL Helper v__VERSION__
+          releaseBody: Windows x64 installers built from the latest synchronized source.
           releaseDraft: false
           prerelease: false
           generateReleaseNotes: true
+          releaseCommitish: ${{ github.sha }}

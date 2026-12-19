@@ -129,12 +129,9 @@ tests/            Node 单元测试与匿名 IPC fixtures
 
 ## 自动发布
 
-工作流位于 [`.github/workflows/release.yml`](.github/workflows/release.yml)。确保 `package.json` 与 `src-tauri/tauri.conf.json` 版本号一致后推送 `v*` 标签，GitHub Actions 会自动构建 Windows x64 安装包并发布 Release：
+工作流位于 [`.github/workflows/release.yml`](.github/workflows/release.yml)。CNB 将 `main` 分支同步到 GitHub 后，GitHub Actions 会读取 `package.json` 与 `src-tauri/tauri.conf.json` 中一致的版本号，构建当前代码，并创建或更新对应的 `v*` Release 和 Windows x64 安装包。也可以推送匹配版本号的 `v*` 标签，或在 GitHub Actions 页面手动运行该工作流。
 
-```powershell
-git tag v3.27.1615
-git push https://github.com/ttf248/lol-helper.git v3.27.1615
-```
+两个版本号不一致时，发布会失败并在 Actions 日志中说明原因。
 
 ## 许可
 
