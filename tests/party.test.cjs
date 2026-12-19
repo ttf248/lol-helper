@@ -1197,3 +1197,39 @@ test('replay excludes itself from encounter counts and graph without changing pe
     assert.equal(row.actualGames, 2);
   }
 });
+
+test('overlay cache survives minute rollover but expires after sixty seconds or clock rollback', t => {
+  const team = [player(0), player(1)];
+  const games = [fullGame(1), fullGame(2)];
+  const snapshots = new Map(team.map(p => [p.puuid, snapshot(games)]));
+  const start = Math.floor(Date.now() / 60000) * 60000 + 59999;
+  let now = start;
+  t.mock.method(Date, 'now', () => now);
+  const run = () => {
+    analytics.applyTeamAnalysis(team, [], snapshots, new Map(), 420, 99);
+    return team[0].recentAnalysis.partyGroups[0].evidence;
+  };
+  const first = run();
+  now += 2;
+  assert.equal(run(), first);
+  now = start + 60000;
+  const refreshed = run();
+  assert.notEqual(refreshed, first);
+  now -= 1;
+  assert.notEqual(run(), refreshed);
+});
+
+test('observation masks follow roster order and immutable game replacements', () => {
+  const { indexObservations } = load('src/shared/domain/party/partyScoring.ts');
+  const game = fullGame(1);
+  const team = [player(0), player(5)];
+  const index = g => indexObservations(team, [g]).timeline[0];
+  const first = index(game);
+  assert.equal(index(game), first);
+  assert.equal(first.blue, 1);
+  team.reverse();
+  assert.equal(index(game).blue, 2);
+  const changed = { ...game, participants: game.participants.slice(5) };
+  assert.equal(index(changed).blue, 0);
+  assert.equal(index(game).blue, 2);
+});

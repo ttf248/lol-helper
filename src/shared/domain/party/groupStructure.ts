@@ -147,7 +147,7 @@ export const buildPartyGroupsStructure = (
     }
     if (current) break;
   }
-  const allGames = new Map(evidenceIndex);
+  const allGames = current ? new Map(evidenceIndex) : evidenceIndex;
   if (current) allGames.set(current.gameId, current);
   const memberships = buildPartyMembership(players, allGames);
   const schedules = new Map<number, {

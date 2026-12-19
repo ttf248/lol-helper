@@ -196,14 +196,16 @@ export const buildCurrentTeamPartyGroups = (
 ): PartyGroupAnalysis[] => {
   // 团队级缓存是完整历史的加速来源，但不能替代逐玩家快照：数据库
   // 暂不可用、缓存为空或参与者版本不一致时，仍要保留旧算法能看到的证据。
-  const historicalEvidence = new Map(buildHistoryEvidence(snapshots));
+  const shared = buildHistoryEvidence(snapshots);
+  const excludeCurrent = currentGame.gameId > 0 && shared.has(currentGame.gameId);
+  const historicalEvidence = localTeamEvidence?.size || excludeCurrent ? new Map(shared) : shared;
   for (const [gameId, game] of localTeamEvidence || []) {
     if (!isCurrentMatchGame(game, currentGame)) {
       historicalEvidence.set(gameId, preferCompleteGame(historicalEvidence.get(gameId), game));
     }
   }
 
-  if (currentGame.gameId > 0) historicalEvidence.delete(currentGame.gameId);
+  if (excludeCurrent) historicalEvidence.delete(currentGame.gameId);
 
   // 新算法只看当前对局 + 每名玩家最近 4 场，并要求窗口内至少 3 次
   // 同队；requireWindowMembership 防止某一个人的历史替另一个人补证据。

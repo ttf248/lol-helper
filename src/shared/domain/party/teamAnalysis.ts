@@ -103,10 +103,10 @@ const getTeamPartyCoverage = (
   };
 };
 
-// 同一不可变快照的举报刷新只叠加附加信息；时间分桶避免跨分钟复用衰减分数。
+// 同一不可变快照的举报刷新只叠加附加信息；从生成时起最多复用一分钟。
 export let teamAnalysisCache = new WeakMap<Map<string, PlayerHistorySnapshot>, {
   evidence?: readonly [Map<number, NormalizedHistoryGame>, Map<number, NormalizedHistoryGame>];
-  key: string; analyses: Map<string, PlayerRecentAnalysis>;
+  createdAt: number; key: string; analyses: Map<string, PlayerRecentAnalysis>;
 }>();
 
 export const overlayModeration = (
@@ -127,7 +127,7 @@ export const overlayModeration = (
   };
 };
 
-const synergyCache = new WeakMap<PlayerHistorySnapshot["games"], {
+let synergyCache = new WeakMap<PlayerHistorySnapshot["games"], {
   identity: string;
   rows: ReturnType<typeof buildTeammateSynergy>;
 }>();
@@ -154,10 +154,11 @@ export const applyTeamAnalysis = (
   teamEvidence?: readonly [Map<number, NormalizedHistoryGame>, Map<number, NormalizedHistoryGame>],
 ) => {
   const now = Date.now();
-  const key = JSON.stringify([queueId, currentGameId, Math.floor(now / 60_000),
+  const key = JSON.stringify([queueId, currentGameId,
     [friendList, enemyList].map(team => team.map(p => [p.puuid, p.summonerId, p.summonerName, p.champId]))]);
   const cached = teamAnalysisCache.get(snapshotMap);
-  if (cached?.key === key && cached.evidence?.[0] === teamEvidence?.[0] && cached.evidence?.[1] === teamEvidence?.[1]) {
+  if (cached?.key === key && now >= cached.createdAt && now - cached.createdAt < 60_000 &&
+      cached.evidence?.[0] === teamEvidence?.[0] && cached.evidence?.[1] === teamEvidence?.[1]) {
     for (const player of [...friendList, ...enemyList]) {
       const analysis = cached.analyses.get(player.puuid);
       if (analysis) player.recentAnalysis = overlayModeration(analysis, player.puuid, moderationMap);
@@ -206,9 +207,10 @@ export const applyTeamAnalysis = (
       analyses.set(player.puuid, player.recentAnalysis);
     }
   }
-  teamAnalysisCache.set(snapshotMap, { key, analyses, evidence: teamEvidence });
+  teamAnalysisCache.set(snapshotMap, { createdAt: Date.now(), key, analyses, evidence: teamEvidence });
 };
 
 export function clearTeamAnalysis() {
   teamAnalysisCache = new WeakMap();
+  synergyCache = new WeakMap();
 }

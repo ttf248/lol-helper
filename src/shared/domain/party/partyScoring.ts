@@ -2,25 +2,43 @@ import type { NormalizedHistoryGame } from "@/shared/domain/history/analysisHist
 import type { PartyEvidence, RecentSumInfo } from "@/shared/types/queryTypes";
 import { findPlayerParticipant, isStrongPuuid } from "@/shared/domain/history/participantLookup";
 import { historyGameQuality } from "@/shared/domain/history/historyData";
+import { Lru } from "@/utils/lru";
 
 const DAY_MS = 86_400_000;
 
-// 统计所需的身份和完整度只解析一次，多个候选共用同一时间线。
+function observe(players: RecentSumInfo[], game: NormalizedHistoryGame) {
+  let present = 0, strong = 0, blue = 0, red = 0;
+  players.forEach((player, i) => {
+    const p = findPlayerParticipant(game, player);
+    if (p) present |= 1 << i;
+    if (p?.teamId === 100) blue |= 1 << i;
+    if (p?.teamId === 200) red |= 1 << i;
+    if (p && isStrongPuuid(p.puuid)) strong |= 1 << i;
+  });
+  return { game, present, strong, blue, red, complete: historyGameQuality(game) === "complete" };
+}
+
+// 位序取决于传入阵容顺序。仅复用不可变对局的观察值，时间衰减每轮重算。
+const observations = new Lru<string, WeakMap<NormalizedHistoryGame, ReturnType<typeof observe>>>(16);
 export function indexObservations(players: RecentSumInfo[], games: NormalizedHistoryGame[]) {
   const bits = new Map(players.map((player, i) => [player.puuid, 1 << i]));
-  const timeline = games.filter(game => game.source !== "current-match")
-    .sort((a,b) => b.gameCreation - a.gameCreation || b.gameId - a.gameId)
-    .map(game => {
-      let present = 0, strong = 0, blue = 0, red = 0;
-      players.forEach((player, i) => {
-        const p = findPlayerParticipant(game, player);
-        if (p) present |= 1 << i;
-        if (p?.teamId === 100) blue |= 1 << i;
-        if (p?.teamId === 200) red |= 1 << i;
-        if (p && isStrongPuuid(p.puuid)) strong |= 1 << i;
-      });
-      return { game, present, strong, blue, red, complete: historyGameQuality(game) === "complete" };
-    });
+  const key = JSON.stringify(players.map(p => [p.puuid, p.summonerId, p.summonerName]));
+  let byGame = observations.get(key);
+  if (!byGame) {
+    byGame = new WeakMap();
+    observations.set(key, byGame);
+  }
+  const timeline = [];
+  for (const game of games) {
+    if (game.source === "current-match") continue;
+    let item = byGame.get(game);
+    if (!item) {
+      item = observe(players, game);
+      byGame.set(game, item);
+    }
+    timeline.push(item);
+  }
+  timeline.sort((a, b) => b.game.gameCreation - a.game.gameCreation || b.game.gameId - a.game.gameId);
   return { bits, timeline, summaries: new WeakMap<PartyEvidence[], ReturnType<typeof summarizeEvidence>>() };
 }
 
