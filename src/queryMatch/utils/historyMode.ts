@@ -1,5 +1,5 @@
-import { modeForQueue, type MatchModeKey } from "@/recentMatch/utils/matchMode";
-import type { RecentSumInfo } from "@/recentMatch/utils/queryTypes";
+import { modeForQueue, type MatchModeKey } from "@/shared/domain/matchMode";
+import type { RecentSumInfo } from "@/shared/types/queryTypes";
 
 /** Pick the history mode matching the player's newest supported match. */
 export const inferHistoryMode = (

@@ -3,5 +3,5 @@ export type {
   CachedSessionPlayerPick,
   CachedSummonerSearchRow,
   DatabaseSummary,
-} from "@/recentMatch/utils/databaseCache";
-export type { HistoryCacheSyncStatus } from "@/recentMatch/utils/queryTypes";
+} from "@/shared/services/db/databaseCache";
+export type { HistoryCacheSyncStatus } from "@/shared/types/queryTypes";

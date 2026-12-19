@@ -21,8 +21,8 @@ import {
   getDatabaseSummary,
   type CachedPlayerSummary,
   type DatabaseSummary,
-} from "@/recentMatch/utils/databaseCache";
-import { MATCH_MODES, modeForQueue, modeLabel } from "@/recentMatch/utils/matchMode";
+} from "@/shared/services/db/databaseCache";
+import { MATCH_MODES, modeForQueue, modeLabel } from "@/shared/domain/matchMode";
 
 const { sumInfo } = defineProps<{
   sumInfo: { info: summonerInfo };

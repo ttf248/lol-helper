@@ -1,7 +1,7 @@
 import type { Games } from "@/lcu/types/queryMatchLcuTypes";
 import type { GamesBySgp } from "@/lcu/types/queryMatchSgpGameTypes";
-import type { NormalizedHistoryParticipant } from "@/recentMatch/utils/analysisHistory";
-import type { RecentSumInfo } from "@/recentMatch/utils/queryTypes";
+import type { NormalizedHistoryParticipant } from "@/shared/domain/history/analysisHistory";
+import type { RecentSumInfo } from "@/shared/types/queryTypes";
 
 /** 缓存生成的替代键不是 Riot PUUID，不能用于强身份判定。 */
 export const isStrongPuuid = (value?: string): boolean =>

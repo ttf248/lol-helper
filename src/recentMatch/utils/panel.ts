@@ -1,5 +1,5 @@
-import type { RecentSumInfo, RecentAllSumInfo, PartyGroupAnalysis } from "./queryTypes";
-import type { CachedSessionPlayerPick } from "./databaseCache";
+import type { RecentSumInfo, RecentAllSumInfo, PartyGroupAnalysis } from "@/shared/types/queryTypes";
+import type { CachedSessionPlayerPick } from "@/shared/services/db/databaseCache";
 import { getChampionImageUrl } from "@/utils/championImage";
 
 export function teamWinRate(players: RecentSumInfo[]) {

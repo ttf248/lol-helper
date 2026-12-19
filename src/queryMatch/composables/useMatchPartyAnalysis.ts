@@ -10,14 +10,14 @@ import { Lru } from "@/utils/lru";
  * 数据流与对局内面板对齐：仅依赖本地缓存，不触发 LCU/SGP 服务器接口；
  * 未命中的玩家自动从 chip 集合中排除。
  */
-import type { PartyGroupAnalysis, RecentSumInfo } from "@/recentMatch/utils/queryTypes";
-import type { NormalizedHistoryGame } from "@/recentMatch/utils/analysisHistory";
-import { modeForQueue } from "@/recentMatch/utils/matchMode";
-import { getCachedTeamHistory, getDatabaseCacheRevision } from "@/recentMatch/utils/databaseCache";
-import { buildPartyGroupsStructure, applyPartyGroupOverlay, computePairCounts } from "@/recentMatch/utils/playerAndPartyStats";
-import { selectPrimaryPartyGroups } from "@/recentMatch/utils/partyPresentation";
+import type { PartyGroupAnalysis, RecentSumInfo } from "@/shared/types/queryTypes";
+import type { NormalizedHistoryGame } from "@/shared/domain/history/analysisHistory";
+import { modeForQueue } from "@/shared/domain/matchMode";
+import { getCachedTeamHistory, getDatabaseCacheRevision } from "@/shared/services/db/databaseCache";
+import { buildPartyGroupsStructure, applyPartyGroupOverlay, computePairCounts } from "@/shared/domain/party/playerAndPartyStats";
+import { selectPrimaryPartyGroups } from "@/shared/domain/party/partyPresentation";
 import { logger } from "@/utils/logger";
-import type { SummonerDetailInfo } from "@/queryMatch/utils/MatchDetail";
+import type { SummonerDetailInfo } from "@/shared/types/MatchDetail";
 
 /** 每个 player_history_snapshot 上 PG 缓存最多读取的对局数。 */
 const CACHED_HISTORY_LIMIT = 500;

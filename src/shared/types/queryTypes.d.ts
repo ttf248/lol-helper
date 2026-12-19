@@ -1,4 +1,4 @@
-import type { MatchModeKey } from "./matchMode";
+import type { MatchModeKey } from "@/shared/domain/matchMode";
 
 export interface PlayerChampionSelection {
   championId: number;

@@ -1,7 +1,7 @@
 import {
     MatchItemTypes,
     RecentHistoryStatus,
-} from "@/recentMatch/utils/queryTypes";
+} from "@/shared/types/queryTypes";
 import {
     MatchHistoryEndpoint,
     queryMatchHistoryWithSource,
@@ -11,20 +11,20 @@ import { GamesBySgp } from "@/lcu/types/queryMatchSgpGameTypes";
 import {
     cacheHistory,
     getCachedHistory,
-} from "@/recentMatch/utils/databaseCache";
+} from "@/shared/services/db/databaseCache";
 import {
     isModeQueue,
     modeForQueue,
     MatchModeKey,
-} from "@/recentMatch/utils/matchMode";
-import { normalizeHistoryGame, NormalizedHistoryGame } from "@/recentMatch/utils/analysisHistory";
+} from "@/shared/domain/matchMode";
+import { normalizeHistoryGame, NormalizedHistoryGame } from "@/shared/domain/history/analysisHistory";
 import {
     HISTORY_CACHE_PAGE_SIZE,
     HISTORY_FRIEND_FALLBACK_LIMIT,
-} from "@/recentMatch/utils/historyConfig";
+} from "@/shared/domain/historyConfig";
 import { logger } from "@/utils/logger";
 import { getChampionImageUrl } from "@/utils/championImage";
-import { findParticipant } from "@/recentMatch/utils/participantLookup";
+import { findParticipant } from "@/shared/domain/history/participantLookup";
 
 interface MatchSearchResult {
     matches: MatchItemTypes[];

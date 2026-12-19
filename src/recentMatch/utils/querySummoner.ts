@@ -9,12 +9,12 @@ import {
   RecentSumInfo,
   SessionTypes,
   TeamData,
-} from "@/recentMatch/utils/queryTypes";
+} from "@/shared/types/queryTypes";
 import { logger } from "@/utils/logger";
 import {
   getCachedSessionByLcuGameId,
   getCachedSummonerByPuuid,
-} from "@/recentMatch/utils/databaseCache";
+} from "@/shared/services/db/databaseCache";
 import { getChampionImageUrl } from "@/utils/championImage";
 import { readLocalSumInfo } from "@/utils/localSumInfo";
 

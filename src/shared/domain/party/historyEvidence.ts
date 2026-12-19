@@ -1,5 +1,5 @@
-import type { NormalizedHistoryGame } from "@/recentMatch/utils/analysisHistory";
-import { compareHistoryGameQuality } from "@/recentMatch/utils/historyData";
+import type { NormalizedHistoryGame } from "@/shared/domain/history/analysisHistory";
+import { compareHistoryGameQuality } from "@/shared/domain/history/historyData";
 
 export interface HistoryEvidenceSnapshot {
   games: Map<number, NormalizedHistoryGame>;

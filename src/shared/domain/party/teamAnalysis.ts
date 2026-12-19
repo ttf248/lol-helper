@@ -1,9 +1,9 @@
-import { PartyMember, PlayerModerationInfo, PlayerRecentAnalysis, RecentNetworkAnalysis, RecentNetworkEdge, RecentNetworkNode, RecentSumInfo } from "@/recentMatch/utils/queryTypes";
-import { PARTY_RECENT_MATCH_COUNT, emptyModeration, type NormalizedHistoryGame, type PlayerHistorySnapshot } from "./analysisHistory";
-import { buildHistoryEvidence, preferCompleteGame } from "@/recentMatch/utils/historyEvidence";
-import { findPlayerParticipant } from "@/recentMatch/utils/participantLookup";
-import { applyPartyGroupOverlay, buildCurrentMatchGame, buildCurrentTeamPartyGroups, buildOpponentStats, buildPartyGroupsStructure, buildPlayerAnalysis, buildTeammateSynergy, isCurrentMatchGame } from "./playerAndPartyStats";
-import { historyGameQuality } from "@/recentMatch/utils/historyData";
+import { PartyMember, PlayerModerationInfo, PlayerRecentAnalysis, RecentNetworkAnalysis, RecentNetworkEdge, RecentNetworkNode, RecentSumInfo } from "@/shared/types/queryTypes";
+import { PARTY_RECENT_MATCH_COUNT, emptyModeration, type NormalizedHistoryGame, type PlayerHistorySnapshot } from "@/shared/domain/history/analysisHistory";
+import { buildHistoryEvidence, preferCompleteGame } from "@/shared/domain/party/historyEvidence";
+import { findPlayerParticipant } from "@/shared/domain/history/participantLookup";
+import { applyPartyGroupOverlay, buildCurrentMatchGame, buildCurrentTeamPartyGroups, buildOpponentStats, buildPartyGroupsStructure, buildPlayerAnalysis, buildTeammateSynergy, isCurrentMatchGame } from "@/shared/domain/party/playerAndPartyStats";
+import { historyGameQuality } from "@/shared/domain/history/historyData";
 
 export const buildNetworkAnalysis = (
   friendList: RecentSumInfo[],

@@ -7,13 +7,13 @@ import type {SelectOption} from "naive-ui";
 import {ArrowLeft, CircleMinus, CircleX, Refresh, Settings} from "@vicons/tabler";
 import {querySummonerInfo} from "@/lcu/aboutSummoner";
 import useMatchStore from "@/queryMatch/store";
-import {searchCachedSummoners} from "@/recentMatch/utils/databaseCache";
-import type {CachedSummonerSearchRow} from "@/recentMatch/utils/databaseCache";
+import {searchCachedSummoners} from "@/shared/services/db/databaseCache";
+import type {CachedSummonerSearchRow} from "@/shared/services/db/databaseCache";
 import {getCurrentWindow} from "@tauri-apps/api/window";
 import BrandLockup from "@/components/BrandLockup.vue";
 import { lcuStatus } from "@/utils/lcuStatus";
 import { assetUrl } from "@/utils/assetUrl";
-import { MATCH_MODES, type MatchModeKey } from "@/recentMatch/utils/matchMode";
+import { MATCH_MODES, type MatchModeKey } from "@/shared/domain/matchMode";
 import { debounce } from "@/shared/utils/debounce";
 const Setting = defineAsyncComponent(() => import("@/main/common/setting.vue"));
 

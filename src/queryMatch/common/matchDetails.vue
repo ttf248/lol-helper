@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { NTag, NPopover } from "naive-ui";
-import { SummonerDetailInfo } from "@/queryMatch/utils/MatchDetail";
+import { SummonerDetailInfo } from "@/shared/types/MatchDetail";
 import { getspellImgUrl } from "@/lcu/utils";
 import MatchSumDetails from "@/queryMatch/common/matchSumDetails.vue";
 import { getIconImg } from "@/queryMatch/utils/tools";
-import type { PartyGroupAnalysis } from "@/recentMatch/utils/queryTypes";
-import { partyGroupStableKey } from "@/recentMatch/utils/partyDisplay";
+import type { PartyGroupAnalysis } from "@/shared/types/queryTypes";
+import { partyGroupStableKey } from "@/shared/domain/party/partyDisplay";
 
 const { summonerList, summonerId, isOne, showMode, partyGroups, allowNavigation } = defineProps<{
   summonerList: SummonerDetailInfo[];

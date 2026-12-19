@@ -24,7 +24,7 @@ import {
     Ref,
     ref,
 } from "vue";
-import { ParticipantsInfo } from "@/queryMatch/utils/MatchDetail";
+import { ParticipantsInfo } from "@/shared/types/MatchDetail";
 // 对局详情抽屉组件链路上挂着 matchDetails / matchDrawer / matchDetailsFighter
 // / matchConHeader + 30KB 的 matchDetails.ts。仅在用户实际打开抽屉时按需拉取，
 // 避免把首屏主战绩列表的 JS 体积拖累几个数量级。
@@ -35,12 +35,12 @@ import { takeProfile, type ProfileTarget } from "@/utils/profileNavigation";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { initLcuStatus, lcuStatus, onLcuConnection, onLcuAccountChange } from "@/utils/lcuStatus";
 import { querySummonerInfo } from "@/lcu/aboutSummoner";
-import { resetDatabaseCache } from "@/recentMatch/utils/databaseCache";
+import { resetDatabaseCache } from "@/shared/services/db/databaseCache";
 import { readLocalSumInfo } from "@/utils/localSumInfo";
 import {
     MatchItemTypes,
     RecentSumInfo,
-} from "@/recentMatch/utils/queryTypes";
+} from "@/shared/types/queryTypes";
 import { listen } from "@tauri-apps/api/event";
 import { useWindowFocusRefresh } from "@/queryMatch/composables/useWindowFocusRefresh";
 

@@ -1,10 +1,9 @@
 import type {
   HistoryCoverageInfo,
-} from "@/recentMatch/utils/queryTypes";
-import type { NormalizedHistoryGame } from "@/recentMatch/utils/analysisHistory";
-import { logger } from "@/utils/logger";
-import { isStrongPuuid } from "@/recentMatch/utils/participantLookup";
-import { modeForQueue } from "@/recentMatch/utils/matchMode";
+} from "@/shared/types/queryTypes";
+import type { NormalizedHistoryGame } from "@/shared/domain/history/analysisHistory";
+import { isStrongPuuid } from "@/shared/domain/history/participantLookup";
+import { modeForQueue } from "@/shared/domain/matchMode";
 
 export type HistoryGameQuality = "complete" | "partial";
 
@@ -66,7 +65,7 @@ export const mergeHistoryGames = (
   cachedGames: NormalizedHistoryGame[],
   interfaceGames: NormalizedHistoryGame[],
   limit = 100,
-  loggerContext?: { puuid?: string; modeKey?: string },
+  _loggerContext?: { puuid?: string; modeKey?: string },
 ): { games: NormalizedHistoryGame[]; coverage: HistoryCoverageInfo } => {
   const merged = new Map<number, NormalizedHistoryGame>();
   let conflicts = 0;
@@ -90,24 +89,6 @@ export const mergeHistoryGames = (
     if (interfaceIsBetter) {
       merged.set(game.gameId, game);
     }
-  }
-
-  if (conflicts > 0) {
-    logger.debug({
-      tag: "recent.merge",
-      message: "mergeHistoryGames 出现 gameId 冲突",
-      context: {
-        conflicts,
-        cached_games: cachedGames.length,
-        interface_games: interfaceGames.length,
-        ...(loggerContext?.puuid !== undefined
-          ? { puuid: `…${loggerContext.puuid.slice(-8)}` }
-          : {}),
-        ...(loggerContext?.modeKey !== undefined
-          ? { mode_key: loggerContext.modeKey }
-          : {}),
-      },
-    });
   }
 
   const sorted = sortHistoryGames(Array.from(merged.values()));

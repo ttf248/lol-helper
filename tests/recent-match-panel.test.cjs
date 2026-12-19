@@ -57,7 +57,7 @@ function panelWindowFixture(primaryMonitor) {
     '@tauri-apps/api': { window: { Window: { getByLabel: async () => existing } } },
     '@tauri-apps/api/event': { emitTo: async (...args) => events.push(args) },
     './config': {},
-  })('src/background/utils/creatWindow.ts');
+  })('src/shared/services/windows.ts');
   return { open: RecentMatchWindow.ensure, created, events };
 }
 

@@ -30,7 +30,7 @@ test('an offline or unready live identity check leaves the cached identity untou
         '@/utils/lcuStatus': {lcuStatus,initLcuStatus:async()=>{}},
         '@/utils/assetUrl': {}, '@/utils/localSumInfo': {},
         './index': {invokeLcu:()=>new Promise(resolve=>{finish=resolve})},
-        '@/recentMatch/utils/databaseCache': {},
+        '@/shared/services/db/databaseCache': {},
     })('src/lcu/aboutSummoner.ts');
     const p = querySummonerInfo(undefined,undefined,undefined,true);
     await Promise.resolve();

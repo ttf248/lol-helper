@@ -3,7 +3,7 @@ import { assetPlaceholder, assetUrl } from "@/utils/assetUrl";
 
 import { computed } from "vue";
 import {NAvatar, NTag,NAlert,NEllipsis,NPopover} from "naive-ui";
-import {ChampInfoTypes, ChampTinyTypes} from "@/recentMatch/utils/queryTypes";
+import {ChampInfoTypes, ChampTinyTypes} from "@/shared/types/queryTypes";
 
 const {champInfoList,champTiny} = defineProps<{
 champInfoList: ChampInfoTypes[],champTiny:ChampTinyTypes|null

@@ -1,16 +1,9 @@
-/**
- * 「疑似开黑」展示层共享工具。
- *
- * 之前 recentMatchList.vue 与 historyAnalyticsPanel.vue 各有一份重复
- * 实现的 formatRate / confidenceLabel / partyGroupNames。这里把显示用的
- * 纯函数抽出来，组件层只负责排版。
- */
-
+/** 同队关系的跨窗口展示规则。 */
 import type {
   ConfidenceInfo,
   ConfidenceLevel,
   PartyGroupAnalysis,
-} from "@/recentMatch/utils/queryTypes";
+} from "@/shared/types/queryTypes";
 
 /**
  * 把胜率（0..100，含 1 位小数）格式化为字符串。

@@ -1,6 +1,6 @@
 import { useMessage } from "naive-ui";
 import useMatchStore from "@/queryMatch/store";
-import type { PartyMember } from "@/recentMatch/utils/queryTypes";
+import type { PartyMember } from "@/shared/types/queryTypes";
 
 /**
  * 历史战绩面板里点击玩家 ID 后切换召唤师的统一入口。

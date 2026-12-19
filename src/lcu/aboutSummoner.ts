@@ -12,7 +12,7 @@ import {
 	getCachedSummonerById,
 	getAppState, setAppState, getCachedSummonerFallback, searchCachedSummoners,
 	summonerRowToLcuInfo,
-} from "@/recentMatch/utils/databaseCache";
+} from "@/shared/services/db/databaseCache";
 
 const buildSummonerInfo = (info: lcuSummonerInfo): summonerInfo => {
 	const xpRatio =

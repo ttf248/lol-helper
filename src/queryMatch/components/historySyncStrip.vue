@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, watch } from "vue";
 import { NButton, NIcon, NProgress } from "naive-ui";
 import { AlertTriangle, AlertCircle, X } from "@vicons/tabler";
 import useMatchStore from "@/queryMatch/store";
-import type { HistoryCacheSyncStatus } from "@/recentMatch/utils/queryTypes";
+import type { HistoryCacheSyncStatus } from "@/shared/types/queryTypes";
 
 const matchStore = useMatchStore();
 

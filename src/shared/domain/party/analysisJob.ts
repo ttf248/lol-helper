@@ -1,6 +1,6 @@
-import type { NormalizedHistoryGame, PlayerHistorySnapshot } from "./analysisHistory";
-import type { RecentSumInfo, RecentNetworkAnalysis, PlayerRecentAnalysis } from "./queryTypes";
-import { applyTeamAnalysis, buildNetworkAnalysis } from "./teamAnalysis";
+import type { NormalizedHistoryGame, PlayerHistorySnapshot } from "@/shared/domain/history/analysisHistory";
+import type { RecentSumInfo, RecentNetworkAnalysis, PlayerRecentAnalysis } from "@/shared/types/queryTypes";
+import { applyTeamAnalysis, buildNetworkAnalysis } from "@/shared/domain/party/teamAnalysis";
 
 export type AnalysisJob = {
   teams: [RecentSumInfo[], RecentSumInfo[]];

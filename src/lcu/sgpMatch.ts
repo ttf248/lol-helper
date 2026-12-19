@@ -4,7 +4,7 @@ import { readLocalSumInfo } from "@/utils/localSumInfo";
 import { SgpServers } from "@/resources/areaList";
 import { GamesBySgp, Participant } from "./types/queryMatchSgpGameTypes";
 import { logger } from "@/utils/logger";
-import { cacheGameDetail } from "@/recentMatch/utils/databaseCache";
+import { cacheGameDetail } from "@/shared/services/db/databaseCache";
 
 export interface SgpRequestParams {
 	playerPuuid: string;

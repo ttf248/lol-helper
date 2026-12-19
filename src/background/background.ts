@@ -4,7 +4,7 @@ import "./utils/tray.ts";
 import { GameFlow } from "./gameFlow.ts";
 import { invoke } from "@tauri-apps/api/core";
 import { emitTo, listen } from "@tauri-apps/api/event";
-import { MainWindow } from "./utils/creatWindow.ts";
+import { MainWindow } from "@/shared/services/windows";
 import { TaskTracker } from "./utils/TaskTracker.ts";
 import { getClientPath } from "@/background/utils/config.ts";
 import { installLogBridge } from "@/utils/logBridge";

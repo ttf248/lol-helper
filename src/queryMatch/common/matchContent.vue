@@ -6,9 +6,9 @@ import MatchDetails from "./matchDetails.vue";
 import MatchConHeader from "./matchConHeader.vue";
 import MatchDrawer from "@/queryMatch/common/matchDrawer.vue";
 import MatchDetailsFighter from "@/queryMatch/common/matchDetailsFighter.vue";
-import { SumDetail, SummonerDetailInfo } from "@/queryMatch/utils/MatchDetail";
+import { SumDetail, SummonerDetailInfo } from "@/shared/types/MatchDetail";
 import { logger } from "@/utils/logger";
-import type { PartyGroupAnalysis } from "@/recentMatch/utils/queryTypes";
+import type { PartyGroupAnalysis } from "@/shared/types/queryTypes";
 import { loadMatchPartyAnalysis } from "@/queryMatch/composables/useMatchPartyAnalysis";
 
 const emits = defineEmits(["changeSum"]);

@@ -21,7 +21,7 @@ import {
   partyGroupTeammates,
   partyGroupTitle,
 } from "@/shared/domain/party";
-import { selectPrimaryPartyGroups } from "@/recentMatch/utils/partyPresentation";
+import { selectPrimaryPartyGroups } from "@/shared/domain/party/partyPresentation";
 import {
   championName as championNameShared,
   historyStatusLabel as initialStatusLabel,

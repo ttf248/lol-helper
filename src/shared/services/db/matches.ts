@@ -1,15 +1,2 @@
-export {
-  getCachedHistory,
-  getCachedTeamHistory,
-  getCachedHistoryPage,
-  cacheHistory,
-  cacheGameDetail,
-  getCachedGameDetail,
-  cacheGameSession,
-  getCachedSessionByLcuGameId,
-  type CachedHistoryQuery,
-  type CachedTeamHistoryQuery,
-  type CachedGameDetail,
-  type CachedGameSession,
-  type CachedSessionPlayerPick,
-} from "@/recentMatch/utils/databaseCache";
+export * from "./history";
+export * from "./details";

@@ -1,4 +1,4 @@
-import {SummonerDetailInfo} from "@/queryMatch/utils/MatchDetail";
+import {SummonerDetailInfo} from "@/shared/types/MatchDetail";
 
 export interface UserInfos {
   ID: number;

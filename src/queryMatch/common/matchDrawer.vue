@@ -8,7 +8,7 @@ import {
     NListItem,
     NButton,
 } from "naive-ui";
-import { SumDetail } from "@/queryMatch/utils/MatchDetail";
+import { SumDetail } from "@/shared/types/MatchDetail";
 import { getspellImgUrl, gerNoneImg } from "@/lcu/utils";
 
 const { personalDetails, searchSummoner } = defineProps<{

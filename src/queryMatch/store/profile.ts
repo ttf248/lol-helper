@@ -1,7 +1,7 @@
 import { lcuStatus } from "@/utils/lcuStatus";
 import { isCurrentSummoner } from "@/utils/localSumInfo";
 import { logger } from "@/utils/logger";
-import { getDatabaseStatus } from "@/recentMatch/utils/databaseCache";
+import { getDatabaseStatus } from "@/shared/services/db/databaseCache";
 import type { MatchWorkspace, SummonerInitTarget } from "./state";
 import { createIdleHistoryCacheSync } from "./state";
 import { baseMatch } from "./services";

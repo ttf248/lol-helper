@@ -22,7 +22,7 @@ import type { TeamWinRateSummary } from "@/shared/domain/teamMetrics";
 import type { ConfigSettingTypes } from "@/shared/types/config";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import BrandLockup from "@/components/BrandLockup.vue";
-import { RecentMatchLoadingState } from "@/recentMatch/utils/queryTypes";
+import { RecentMatchLoadingState } from "@/shared/types/queryTypes";
 
 const { winCount, queueId, replayGameId, loadingState, historySourceLabels } = defineProps<{
 	winCount: { friend: TeamWinRateSummary; enemy: TeamWinRateSummary };

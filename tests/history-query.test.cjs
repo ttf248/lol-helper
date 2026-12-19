@@ -10,7 +10,7 @@ const deferred = () => {
 const loadDatabase = invoke => createLoader({
   '@tauri-apps/api/core': { invoke },
   '@/utils/logger': { logger },
-})('src/recentMatch/utils/databaseCache.ts');
+})('src/shared/services/db/databaseCache.ts');
 const player = { puuid: 'self', summonerId: 0, summonerName: 'Self', champId: 1, matchList: [] };
 const game = id => ({ gameId: id, gameCreation: id, queueId: 420, source: 'postgres',
   participants: Array.from({ length: 10 }, (_, i) => ({
@@ -25,7 +25,7 @@ const loadAnalytics = (database, api = {}) => createLoader({
   '@/utils/lcuStatus': { lcuStatus: { connected: true } },
   '@/shared/services/http': { canRefreshModeration: () => false },
   '@/main/views/record/blackList': { default: class {} },
-  '@/recentMatch/utils/databaseCache': database,
+  '@/shared/services/db/databaseCache': database,
 })('src/recentMatch/utils/recentAnalytics.ts');
 
 test('concurrent summary, history and snapshot reads each issue one native request', async () => {
@@ -178,7 +178,7 @@ test('one write invalidates every participant and preserves unrelated cached pag
   assert.equal(reads, 3);
 });
 test('partial team evidence cannot replace a complete individual game', () => {
-  const {preferCompleteGame} = createLoader({'@/utils/logger':{logger}})('src/recentMatch/utils/historyEvidence.ts');
+  const {preferCompleteGame} = createLoader({'@/utils/logger':{logger}})('src/shared/domain/party/historyEvidence.ts');
   const full = game(1), partial = {...full,participants: full.participants.slice(0,8)};
   assert.equal(preferCompleteGame(full,partial),full);
   assert.equal(preferCompleteGame(partial,full),full);

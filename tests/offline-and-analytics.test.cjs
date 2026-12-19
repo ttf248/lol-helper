@@ -50,7 +50,7 @@ test('offline identity uses saved profile then most frequent participant without
   const {querySummonerInfo} = createLoader({
     '@/utils/assetUrl': {assetUrl: () => ''}, '@/utils/localSumInfo': {readLocalSumInfo: () => ({ puuid:'missing' })},
     '@/utils/lcuStatus': { initLcuStatus: async () => {}, lcuStatus: { connected:false } },
-    '@/recentMatch/utils/databaseCache': db, './index': {invokeLcu: () => assert.fail('offline network call')},
+    '@/shared/services/db/databaseCache': db, './index': {invokeLcu: () => assert.fail('offline network call')},
   })('src/lcu/aboutSummoner.ts');
   assert.equal((await querySummonerInfo()).puuid,'previous');
   saved = 'missing';
@@ -71,7 +71,7 @@ test('a late offline database check cannot replace a newer profile, and online m
     '@/utils/lcuStatus': { lcuStatus },
     '@/utils/localSumInfo': { isCurrentSummoner: () => false },
     '@/utils/logger': { logger },
-    '@/recentMatch/utils/databaseCache': {
+    '@/shared/services/db/databaseCache': {
       getDatabaseStatus() { checks++; beginCheck(); return health; },
     },
     './services': { baseMatch: {
@@ -114,7 +114,7 @@ test('cached details isolate totals, badges and zero-id player perspectives; mem
     "@/utils/lcuStatus": {lcuStatus:{connected:false}},
     '@/utils/logger': {logger}, '@/utils/championImage': {getChampionImageUrl: id => String(id)},
     '@/lcu/utils': {queryGameType: () => '大乱斗'}, '@/lcu': {invokeLcu: () => assert.fail('unexpected LCU')},
-    '@/recentMatch/utils/databaseCache': {getCachedGameDetail: async id => { reads++; return {rawPayload:makeGame(id),rawPayloadSgp:null}; }},
+    '@/shared/services/db/databaseCache': {getCachedGameDetail: async id => { reads++; return {rawPayload:makeGame(id),rawPayloadSgp:null}; }},
   })('src/queryMatch/utils/matchDetails.ts').default;
   const details = new Details();
   for (let id=1; id<=5; id++) {
@@ -148,7 +148,7 @@ test('pagination keeps older PG games and discards a superseded count request', 
     '@/utils/lcuStatus': {lcuStatus},
     '@/queryMatch/utils/baseMatch': {default: class {}},
     '@/queryMatch/utils/matchDetails': {default: class {}},
-    '@/recentMatch/utils/databaseCache': {getCachedPlayerSummary: () => getSummary()},
+    '@/shared/services/db/databaseCache': {getCachedPlayerSummary: () => getSummary()},
     '@/lcu/aboutMatch': {}, '@/utils/logger': {logger},
   })('src/queryMatch/store/index.ts').default;
   const state = {...store.state(), sumInfo:{info:{puuid:'owner'}}, matchTotalCount:500};

@@ -23,7 +23,7 @@ import type {
   RecentNetworkNode,
 } from "@/shared/types/analysis";
 import RecentNetworkGraph from "@/shared/components/RecentNetworkGraph.vue";
-import { selectPartyGroups } from "@/recentMatch/utils/partyPresentation";
+import { selectPartyGroups } from "@/shared/domain/party/partyPresentation";
 import { formatRate } from "@/shared/domain/format";
 import { championName as championNameShared } from "@/shared/domain/display";
 import { positionLabel } from "@/lcu/utils";

@@ -21,4 +21,4 @@ export type {
   RecentNetworkNode,
   RecentSumInfo,
   TeammateSynergyStats,
-} from "@/recentMatch/utils/queryTypes";
+} from "@/shared/types/queryTypes";

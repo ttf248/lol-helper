@@ -1,4 +1,4 @@
-import {SessionTypes} from "@/recentMatch/utils/queryTypes";
+import {SessionTypes} from "@/shared/types/queryTypes";
 export const champSession = {
   "actions": [
     [

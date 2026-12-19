@@ -1,10 +1,10 @@
-import { historyGameQuality } from "@/recentMatch/utils/historyData";
+import { historyGameQuality } from "@/shared/domain/history/historyData";
 import { lcuStatus } from "@/utils/lcuStatus";
-import type { MatchModeKey } from "@/recentMatch/utils/matchMode";
+import type { MatchModeKey } from "@/shared/domain/matchMode";
 import { findTopChamp } from "@/queryMatch/utils/analysisSummary";
-import { HISTORY_COLD_START_PAGES, HISTORY_HOMEPAGE_PAGE_SIZE, HISTORY_PLAYER_MAX_GAMES, HISTORY_SERVER_PAGE_SIZE } from "@/recentMatch/utils/historyConfig";
-import { getCachedPlayerSummary, getCachedHistoryPage } from "@/recentMatch/utils/databaseCache";
-import type { HistoryCacheSyncStatus } from "@/recentMatch/utils/queryTypes";
+import { HISTORY_COLD_START_PAGES, HISTORY_HOMEPAGE_PAGE_SIZE, HISTORY_PLAYER_MAX_GAMES, HISTORY_SERVER_PAGE_SIZE } from "@/shared/domain/historyConfig";
+import { getCachedPlayerSummary, getCachedHistoryPage } from "@/shared/services/db/databaseCache";
+import type { HistoryCacheSyncStatus } from "@/shared/types/queryTypes";
 import type { MatchWorkspace } from "./state";
 import { baseMatch } from "./services";
 

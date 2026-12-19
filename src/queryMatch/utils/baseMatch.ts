@@ -1,6 +1,6 @@
 import { historyTasks } from "@/shared/services/taskQueue";
 import { Lru } from "@/utils/lru";
-import { uniqueIdentityMatch } from "@/recentMatch/utils/participantLookup";
+import { uniqueIdentityMatch } from "@/shared/domain/history/participantLookup";
 import { lcuStatus } from "@/utils/lcuStatus";
 import { querySummonerByPuuid, querySummonerInfo } from "@/lcu/aboutSummoner";
 import { Games, SimpleMatchDetailsTypes } from "@/lcu/types/queryMatchLcuTypes";
@@ -17,23 +17,23 @@ import {
     getCachedHistory,
     getCachedHistoryPage,
     getCachedPlayerSummary,
-} from "@/recentMatch/utils/databaseCache";
-import { normalizeHistoryGame, NormalizedHistoryGame } from "@/recentMatch/utils/analysisHistory";
+} from "@/shared/services/db/databaseCache";
+import { normalizeHistoryGame, NormalizedHistoryGame } from "@/shared/domain/history/analysisHistory";
 import {
     historyGameQuality,
     mergeHistoryGames as mergeNormalizedHistoryGames,
-} from "@/recentMatch/utils/historyData";
-import { modeForQueue, MatchModeKey } from "@/recentMatch/utils/matchMode";
+} from "@/shared/domain/history/historyData";
+import { modeForQueue, MatchModeKey } from "@/shared/domain/matchMode";
 import {
     HISTORY_CACHE_SYNC_LIMIT,
     HISTORY_COLD_START_PAGES,
     HISTORY_PLAYER_MAX_GAMES,
     HISTORY_SERVER_PAGE_SIZE,
-} from "@/recentMatch/utils/historyConfig";
+} from "@/shared/domain/historyConfig";
 import type {
     HistoryCacheSyncStatus,
     HistoryCacheSyncKind,
-} from "@/recentMatch/utils/queryTypes";
+} from "@/shared/types/queryTypes";
 import { logger } from "@/utils/logger";
 import { getChampionImageUrl } from "@/utils/championImage";
 import { readLocalSumInfo } from "@/utils/localSumInfo";

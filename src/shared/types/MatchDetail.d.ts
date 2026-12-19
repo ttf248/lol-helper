@@ -334,4 +334,4 @@ export interface ShowDataTypes {
   visionScore: number,
   totalMinionsKilled: number
 }
-import type { MatchHistoryEndpoint } from "@/lcu/aboutMatch";
+import type { MatchHistoryEndpoint } from "@/shared/domain/history/sources";

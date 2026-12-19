@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {SummonerDetailInfo} from "@/queryMatch/utils/MatchDetail";
+import {SummonerDetailInfo} from "@/shared/types/MatchDetail";
 import {NGi, NGrid, NSpace,NTag,NScrollbar} from "naive-ui";
 import MatchSumDetails from "@/queryMatch/common/matchSumDetails.vue";
 

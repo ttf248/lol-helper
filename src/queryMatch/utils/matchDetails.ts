@@ -11,12 +11,12 @@ import {
     ParticipantIdentity,
     PropertiesToCompareTypes,
     SumPlatInfo,
-} from "./MatchDetail";
+} from "@/shared/types/MatchDetail";
 import type { Games } from "@/lcu/types/queryMatchLcuTypes";
 import { queryGameType } from "@/lcu/utils";
 import { invokeLcu } from "@/lcu";
 import type { MatchHistoryEndpoint } from "@/lcu/aboutMatch";
-import { getCachedGameDetail, cacheGameDetail } from "@/recentMatch/utils/databaseCache";
+import { getCachedGameDetail, cacheGameDetail } from "@/shared/services/db/databaseCache";
 import {
     GamesBySgp,
     Participant as SgpParticipant,

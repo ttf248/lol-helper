@@ -1,11 +1,11 @@
-import type { MatchModeKey } from "@/recentMatch/utils/matchMode";
-import { ParticipantsInfo } from "@/queryMatch/utils/MatchDetail";
+import type { MatchModeKey } from "@/shared/domain/matchMode";
+import { ParticipantsInfo } from "@/shared/types/MatchDetail";
 import { summonerInfo } from "@/lcu/types/SummonerTypes";
 import { SimpleMatchDetailsTypes } from "@/lcu/types/queryMatchLcuTypes";
 import { RecentDataAnalysisTypes } from "@/queryMatch/utils/analysisTypes";
 import { MatchHistoryEndpoint, MatchHistorySource } from "@/lcu/aboutMatch";
-import { HISTORY_COLD_START_PAGES } from "@/recentMatch/utils/historyConfig";
-import type { HistoryCacheSyncStatus } from "@/recentMatch/utils/queryTypes";
+import { HISTORY_COLD_START_PAGES } from "@/shared/domain/historyConfig";
+import type { HistoryCacheSyncStatus } from "@/shared/types/queryTypes";
 
 export interface SummonerInitTarget { summonerId?: number; puuid?: string; fallbackName?: string; locSumId?: number; }
 export interface OfflineProfileIssue {

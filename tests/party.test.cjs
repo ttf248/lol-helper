@@ -3,11 +3,11 @@ const assert = require('node:assert/strict');
 const { createLoader } = require('./load-ts.cjs');
 const fixtures = require('./party.fixtures.cjs');
 const load = createLoader();
-const { participantMatchesPlayer, findPlayerParticipant, findParticipant } = load('src/recentMatch/utils/participantLookup.ts');
+const { participantMatchesPlayer, findPlayerParticipant, findParticipant } = load('src/shared/domain/history/participantLookup.ts');
 const a = { puuid: 'a', summonerId: 1, summonerName: 'Same#A' };
 const b = { puuid: 'b', summonerId: 2, summonerName: 'Same#B' };
 const silentLogger = { debug() {}, info() {}, warn() {} };
-const history = createLoader({ '@/utils/logger': { logger: silentLogger } })('src/recentMatch/utils/historyData.ts');
+const history = createLoader({ '@/utils/logger': { logger: silentLogger } })('src/shared/domain/history/historyData.ts');
 const { inferHistoryMode } = createLoader()('src/queryMatch/utils/historyMode.ts');
 const fullGame = (gameId = 1, gameCreation = Date.now()) => ({
   gameId, gameCreation, queueId: 420,
@@ -25,18 +25,18 @@ const makeAnalytics = (services = {}) => {
   '@/shared/services/http': { canRefreshModeration: () => false },
   '@/lcu/aboutMatch': {},
   '@/main/views/record/blackList': { default: class {} },
-  '@/recentMatch/utils/databaseCache': {},
+  '@/shared/services/db/databaseCache': {},
   ...services,
 }, {
-    'src/recentMatch/utils/teamAnalysis.ts': ['getTeamPartyCoverage'],
+    'src/shared/domain/party/teamAnalysis.ts': ['getTeamPartyCoverage'],
     'src/recentMatch/utils/analysisSources.ts': ['syncPlayerModeGames'],
   });
-  const module = name => load('src/recentMatch/utils/' + name + '.ts');
+  const module = name => load((name === 'analysisSources' ? 'src/recentMatch/utils/' : 'src/shared/domain/party/') + name + '.ts');
   return { ...load(analyticsPath), ...module('playerAndPartyStats'), ...module('teamAnalysis'), ...module('analysisSources') };
 };
 const analytics = makeAnalytics();
-const scoring = createLoader({ '@/utils/logger': { logger: silentLogger } })('src/recentMatch/utils/partyScoring.ts');
-const { selectPartyGroups, selectPrimaryPartyGroups } = createLoader()('src/recentMatch/utils/partyPresentation.ts');
+const scoring = createLoader({ '@/utils/logger': { logger: silentLogger } })('src/shared/domain/party/partyScoring.ts');
+const { selectPartyGroups, selectPrimaryPartyGroups } = createLoader()('src/shared/domain/party/partyPresentation.ts');
 
 test('recent evidence wins display priority, identical subgroups fold, independent evidence survives', () => {
   const group = (ids, games, kind = 'historical') => ({
@@ -278,8 +278,8 @@ test('exact PUUID takes precedence over an earlier weak match; ambiguous names f
 
 test('incremental evidence recomputes only changed matches and removes evicted matches', () => {
   const loader = createLoader({ '@/utils/logger': { logger: silentLogger } });
-  const evidence = loader('src/recentMatch/utils/historyEvidence.ts');
-  const membership = loader('src/recentMatch/utils/partyMembership.ts');
+  const evidence = loader('src/shared/domain/party/historyEvidence.ts');
+  const membership = loader('src/shared/domain/party/partyMembership.ts');
   const games = [fullGame(1), fullGame(2)];
   const first = new Map([['p0', snapshot(games)]]);
   const initial = evidence.buildHistoryEvidence(first);
@@ -318,7 +318,7 @@ test('moderation-only refresh preserves structural scores and new snapshot inval
 
 test('membership index agrees with direct enumeration and does not join pairwise-only triples', () => {
   const loader = createLoader();
-  const { buildPartyMembership } = loader('src/recentMatch/utils/partyMembership.ts');
+  const { buildPartyMembership } = loader('src/shared/domain/party/partyMembership.ts');
   const team = [0, 1, 2, 3, 4].map(player);
   const games = Array.from({ length: 32 }, (_, bits) => {
     const g = fullGame(bits + 1);
@@ -575,7 +575,7 @@ test('T7: 首页开黑 chip 标记：size=4 子组合胜出 size=5 全员组合'
 // --- partyDisplay.ts 视觉辅助函数回归保护 ---
 // 这些测试只锁显示层文案 / 派生 key 的契约，确保未来重构不会
 // 把 "· N场" 之类历史统计重新带回到 chip 里。
-const displayModule = createLoader()('src/recentMatch/utils/partyDisplay.ts');
+const displayModule = createLoader()('src/shared/domain/party/partyDisplay.ts');
 const { partyGroupStableKey } = displayModule;
 
 test('partyGroupStableKey: 顺序无关、相同 PUUID 集合派生同一 key', () => {
@@ -657,7 +657,7 @@ test('T8: 4-黑 只同队 2 场，凝聚力 fallback 让 size=4 保留', () => {
   // 用户视角：通过 selectPrimaryPartyGroups 后仍是 1 个 4 人 chip，
   // 不是 2 个 2 人 chip。
   const { selectPrimaryPartyGroups } = createLoader()(
-    'src/recentMatch/utils/partyPresentation.ts',
+    'src/shared/domain/party/partyPresentation.ts',
   );
   const primary = selectPrimaryPartyGroups(groups, 2);
   assert.equal(primary.length, 1, '4-黑不应该被拆成 2+2');
@@ -789,7 +789,7 @@ test('T11: 含额外 AB-2黑历史的 4-黑，仍识别为完整 size=4', () => 
     analytics.applyPartyGroupOverlay(s, new Map(), Date.now()),
   );
   const { selectPrimaryPartyGroups } = createLoader()(
-    'src/recentMatch/utils/partyPresentation.ts',
+    'src/shared/domain/party/partyPresentation.ts',
   );
   const primary = selectPrimaryPartyGroups(groups, 2);
   assert.equal(primary.length, 1, '4-黑不应被 AB 高稳定性挤掉');

@@ -12,7 +12,7 @@ import {
     RecentHistoryStatus,
     RecentSumInfo,
     RecentMatchLoadingState,
-} from "@/recentMatch/utils/queryTypes";
+} from "@/shared/types/queryTypes";
 import { logger } from "@/utils/logger";
 import QueryMatch from "@/recentMatch/utils/queryMatch";
 // 对局详情抽屉组件链路上挂着 matchDetails / matchDrawer / matchDetailsFighter
@@ -28,9 +28,9 @@ import { replayRoster, resolvePanelRoster } from "./utils/panel";
 import { recentTeamSummary } from "@/shared/domain/teamMetrics";
 import { readLocalSumInfo } from "@/utils/localSumInfo";
 import { assetUrl } from "@/utils/assetUrl";
-import { modeForQueue } from "./utils/matchMode";
-import { HISTORY_CACHE_PAGE_SIZE } from "./utils/historyConfig";
-import { preloadRosterHistory, getCachedSessionByLcuGameId, getCachedGameDetail, type CachedSessionPlayerPick } from "./utils/databaseCache";
+import { modeForQueue } from "@/shared/domain/matchMode";
+import { HISTORY_CACHE_PAGE_SIZE } from "@/shared/domain/historyConfig";
+import { preloadRosterHistory, getCachedSessionByLcuGameId, getCachedGameDetail, type CachedSessionPlayerPick } from "@/shared/services/db/databaseCache";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import ChampInfo from "@/recentMatch/components/champInfo.vue";
@@ -38,14 +38,14 @@ import { requestFetch } from "@/shared/services/http";
 import {
     cacheChampionDetail,
     getCachedChampionDetail,
-} from "@/recentMatch/utils/databaseCache";
-import { applyFastRecentAnalysis } from "@/recentMatch/utils/playerAndPartyStats";
+} from "@/shared/services/db/databaseCache";
+import { applyFastRecentAnalysis } from "@/shared/domain/party/playerAndPartyStats";
 import { clearRecentAnalysisCache, loadRecentTeamAnalysis } from "@/recentMatch/utils/recentAnalytics";
-import { RecentAnalysisProgress } from "@/recentMatch/utils/analysisHistory";
+import { RecentAnalysisProgress } from "@/shared/domain/history/analysisHistory";
 import {
     HISTORY_FRIEND_FALLBACK_LIMIT,
     HISTORY_PANEL_PREVIEW_COUNT,
-} from "@/recentMatch/utils/historyConfig";
+} from "@/shared/domain/historyConfig";
 import type { CurrentMatchProgress } from "@/recentMatch/utils/querySummoner";
 import RecentNetworkGraph from "@/recentMatch/components/recentNetworkGraph.vue";
 import { MATCH_HISTORY_ENDPOINT_LABELS } from "@/lcu/aboutMatch";

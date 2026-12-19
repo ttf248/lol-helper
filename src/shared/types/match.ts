@@ -13,4 +13,4 @@ export type {
   MaxMatchData,
   PropertiesToCompareTypes,
   ShowDataTypes,
-} from "@/queryMatch/utils/MatchDetail";
+} from "@/shared/types/MatchDetail";

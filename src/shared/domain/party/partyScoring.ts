@@ -1,7 +1,7 @@
-import type { NormalizedHistoryGame } from "@/recentMatch/utils/analysisHistory";
-import type { PartyEvidence, RecentSumInfo } from "@/recentMatch/utils/queryTypes";
-import { findPlayerParticipant, isStrongPuuid } from "@/recentMatch/utils/participantLookup";
-import { historyGameQuality } from "@/recentMatch/utils/historyData";
+import type { NormalizedHistoryGame } from "@/shared/domain/history/analysisHistory";
+import type { PartyEvidence, RecentSumInfo } from "@/shared/types/queryTypes";
+import { findPlayerParticipant, isStrongPuuid } from "@/shared/domain/history/participantLookup";
+import { historyGameQuality } from "@/shared/domain/history/historyData";
 
 const DAY_MS = 86_400_000;
 

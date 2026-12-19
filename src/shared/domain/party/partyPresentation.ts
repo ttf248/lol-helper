@@ -1,4 +1,4 @@
-import type { PartyGroupAnalysis } from "@/recentMatch/utils/queryTypes";
+import type { PartyGroupAnalysis } from "@/shared/types/queryTypes";
 
 export type PartySortMode = "evidence" | "frequency" | "winRate";
 const key = (group: PartyGroupAnalysis) => group.members.map((m) => m.puuid).sort().join("|");

@@ -1,4 +1,4 @@
-import { analyze, type AnalysisJob, type AnalysisResult } from "./analysisJob";
+import { analyze, type AnalysisJob, type AnalysisResult } from "@/shared/domain/party/analysisJob";
 import { logger } from "@/utils/logger";
 
 export async function runAnalysis(job: AnalysisJob, signal?: AbortSignal): Promise<AnalysisResult> {

@@ -1,6 +1,6 @@
 const { performance } = require('node:perf_hooks');
 const { createLoader } = require('../tests/load-ts.cjs');
-const file = 'src/recentMatch/utils/teamAnalysis.ts';
+const file = 'src/shared/domain/party/teamAnalysis.ts';
 const api = createLoader({
   '@/utils/logger': { logger: { debug() {}, info() {}, warn() {} } },
 })(file);

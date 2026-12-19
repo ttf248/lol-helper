@@ -1,11 +1,11 @@
-import { HISTORY_PANEL_PREVIEW_COUNT } from "@/recentMatch/utils/historyConfig";
-import { HistoryCoverageInfo, PlayerModerationInfo, RecentSumInfo } from "@/recentMatch/utils/queryTypes";
-import { MatchHistoryGame } from "@/lcu/aboutMatch";
+import { HISTORY_PANEL_PREVIEW_COUNT } from "@/shared/domain/historyConfig";
+import { HistoryCoverageInfo, PlayerModerationInfo, RecentSumInfo } from "@/shared/types/queryTypes";
+import type { MatchHistoryGame } from "@/lcu/aboutMatch";
 import { GamesBySgp } from "@/lcu/types/queryMatchSgpGameTypes";
 import { Games } from "@/lcu/types/queryMatchLcuTypes";
-import { MatchModeKey, isModeQueue } from "@/recentMatch/utils/matchMode";
-import { findPlayerParticipant } from "@/recentMatch/utils/participantLookup";
-import { historyGameQuality, mergeHistoryGames } from "@/recentMatch/utils/historyData";
+import { MatchModeKey, isModeQueue } from "@/shared/domain/matchMode";
+import { findPlayerParticipant } from "@/shared/domain/history/participantLookup";
+import { historyGameQuality, mergeHistoryGames } from "@/shared/domain/history/historyData";
 
 export const RECENT_DEFAULT_GAME_COUNT = HISTORY_PANEL_PREVIEW_COUNT;
 

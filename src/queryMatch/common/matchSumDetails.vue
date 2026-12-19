@@ -3,14 +3,14 @@ import { computed } from "vue";
 import { assetPlaceholder } from "@/utils/assetUrl";
 import { getItemImgUrl } from "@/lcu/utils";
 import { NAvatar, NEllipsis, NPopover, NTag } from "naive-ui";
-import { SummonerDetailInfo } from "@/queryMatch/utils/MatchDetail";
-import type { PartyGroupAnalysis } from "@/recentMatch/utils/queryTypes";
+import { SummonerDetailInfo } from "@/shared/types/MatchDetail";
+import type { PartyGroupAnalysis } from "@/shared/types/queryTypes";
 import {
   partyGroupKindLabel,
   partyGroupNames,
   partyGroupTeammates,
   winRateTagType,
-} from "@/recentMatch/utils/partyDisplay";
+} from "@/shared/domain/party/partyDisplay";
 
 const { summoner, isOne, partyGroup, selfPuuid, partyColor, partyOrdinal } = defineProps<{
   summoner: SummonerDetailInfo;
