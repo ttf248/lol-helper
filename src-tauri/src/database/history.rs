@@ -146,11 +146,16 @@ impl DatabaseState {
                 JOIN upsert_matches
                     ON upsert_matches.game_id = participant_rows.game_id
                 ON CONFLICT(game_id, puuid) DO UPDATE SET
-                    summoner_id = EXCLUDED.summoner_id,
-                    summoner_name = EXCLUDED.summoner_name,
-                    team_id = EXCLUDED.team_id,
-                    champion_id = EXCLUDED.champion_id,
-                    position = EXCLUDED.position,
+                    summoner_id = COALESCE(EXCLUDED.summoner_id, match_participants.summoner_id),
+                    summoner_name = COALESCE(NULLIF(EXCLUDED.summoner_name, ''), match_participants.summoner_name),
+                    team_id = CASE WHEN EXCLUDED.team_id > 0 THEN EXCLUDED.team_id ELSE match_participants.team_id END,
+                    champion_id = CASE WHEN EXCLUDED.champion_id > 0 THEN EXCLUDED.champion_id ELSE match_participants.champion_id END,
+                    position = CASE
+                        WHEN NULLIF(UPPER(EXCLUDED.position), '') IS NOT NULL
+                             AND UPPER(EXCLUDED.position) NOT IN ('UNKNOWN', 'INVALID', 'NONE')
+                        THEN EXCLUDED.position
+                        ELSE match_participants.position
+                    END,
                     kills = EXCLUDED.kills,
                     deaths = EXCLUDED.deaths,
                     assists = EXCLUDED.assists,
@@ -216,7 +221,7 @@ impl DatabaseState {
                          OR ($2 = 'other' AND m.queue_id NOT IN (400, 430, 490, 420, 440, 450, 2400, 2401))
                      )
                        AND ($3::INTEGER IS NULL OR m.queue_id = $3)
-                     ORDER BY m.game_creation DESC
+                     ORDER BY m.game_creation DESC, m.game_id DESC
                      LIMIT $4 OFFSET $5
                  )
                  SELECT selected_matches.game_id, selected_matches.game_creation,
@@ -245,7 +250,7 @@ impl DatabaseState {
                  GROUP BY selected_matches.game_id, selected_matches.game_creation,
                           selected_matches.queue_id, selected_matches.mode_key,
                           selected_matches.source
-                 ORDER BY selected_matches.game_creation DESC",
+                 ORDER BY selected_matches.game_creation DESC, selected_matches.game_id DESC",
                 &[
                     &request.puuid,
                     &request.mode_key,
@@ -321,15 +326,15 @@ impl DatabaseState {
         let client = self.require_client().await?;
         let rows = client
             .query(
-                "WITH selected_matches AS (
+                "WITH candidate_games AS (
+                     SELECT DISTINCT target.game_id
+                       FROM match_participants target
+                      WHERE target.puuid = ANY($1::TEXT[])
+                 ), selected_matches AS (
                      SELECT m.game_id, m.game_creation, m.queue_id, m.mode_key, m.source
-                       FROM matches m
-                      WHERE EXISTS (
-                            SELECT 1 FROM match_participants target
-                             WHERE target.game_id = m.game_id
-                               AND target.puuid = ANY($1::TEXT[])
-                      )
-                        AND (
+                       FROM candidate_games cg
+                       JOIN matches m ON m.game_id = cg.game_id
+                      WHERE (
                                $2::TEXT IS NULL
                             OR m.mode_key = $2
                             OR ($2 = 'match' AND m.queue_id IN (400, 430, 490))
@@ -338,7 +343,7 @@ impl DatabaseState {
                             OR ($2 = 'hex-aram' AND m.queue_id IN (2400, 2401))
                             OR ($2 = 'other' AND m.queue_id NOT IN (400, 430, 490, 420, 440, 450, 2400, 2401))
                         )
-                      ORDER BY m.game_creation DESC
+                      ORDER BY m.game_creation DESC, m.game_id DESC
                       LIMIT $3
                  )
                  SELECT selected_matches.game_id, selected_matches.game_creation,
@@ -367,7 +372,7 @@ impl DatabaseState {
                   GROUP BY selected_matches.game_id, selected_matches.game_creation,
                            selected_matches.queue_id, selected_matches.mode_key,
                            selected_matches.source
-                  ORDER BY selected_matches.game_creation DESC",
+                  ORDER BY selected_matches.game_creation DESC, selected_matches.game_id DESC",
                 &[&puuids, &request.mode_key, &limit],
             )
             .await
@@ -413,7 +418,7 @@ impl DatabaseState {
                      FROM matches m LEFT JOIN match_participants p ON p.game_id = m.game_id
                      GROUP BY m.mode_key
                  ) modes ON TRUE
-                 ORDER BY modes.games DESC",
+                 ORDER BY modes.games DESC NULLS LAST",
                 &[],
             )
             .await
@@ -476,7 +481,7 @@ impl DatabaseState {
         let summary_row = client
             .query_one(
                 "WITH player_matches AS (
-                     SELECT m.game_id, m.game_creation, target.win
+                     SELECT m.game_id, m.game_creation, m.queue_id, target.win
                      FROM matches m
                      JOIN match_participants target
                        ON target.game_id = m.game_id
@@ -491,14 +496,22 @@ impl DatabaseState {
                          OR ($2 = 'other' AND m.queue_id NOT IN (400, 430, 490, 420, 440, 450, 2400, 2401))
                      )
                  ), roster_counts AS (
-                     SELECT game_id, COUNT(*) AS participant_count
+                     SELECT game_id,
+                            COUNT(*) AS participant_count,
+                            COUNT(DISTINCT puuid) AS unique_puuid_count,
+                            COUNT(*) FILTER (WHERE team_id = 100) AS team_100_count,
+                            COUNT(*) FILTER (WHERE team_id = 200) AS team_200_count
                      FROM match_participants
                      WHERE game_id IN (SELECT game_id FROM player_matches)
                      GROUP BY game_id
                  )
                  SELECT COUNT(*)::BIGINT,
                         COUNT(*) FILTER (
-                            WHERE COALESCE(roster_counts.participant_count, 0) >= 5
+                            WHERE player_matches.queue_id IN (400, 420, 430, 440, 450, 490, 2400, 2401)
+                              AND COALESCE(roster_counts.participant_count, 0) = 10
+                              AND COALESCE(roster_counts.unique_puuid_count, 0) = 10
+                              AND COALESCE(roster_counts.team_100_count, 0) = 5
+                              AND COALESCE(roster_counts.team_200_count, 0) = 5
                         )::BIGINT,
                         COALESCE(SUM(CASE WHEN player_matches.win THEN 1 ELSE 0 END), 0)::BIGINT,
                         MAX(player_matches.game_creation)

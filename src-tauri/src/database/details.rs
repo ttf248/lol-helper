@@ -169,8 +169,10 @@ impl DatabaseState {
                         game_details.raw_payload_sgp
                     ),
                     source = CASE
-                        WHEN game_details.source LIKE 'sgp%'
-                             AND EXCLUDED.source LIKE 'lcu%' THEN 'mixed'
+                        WHEN (game_details.source LIKE 'sgp%' AND EXCLUDED.source LIKE 'lcu%')
+                          OR (game_details.source LIKE 'lcu%' AND EXCLUDED.source LIKE 'sgp%')
+                          OR game_details.source = 'mixed'
+                        THEN 'mixed'
                         ELSE EXCLUDED.source
                     END,
                     fetched_at = NOW()
@@ -290,11 +292,16 @@ impl DatabaseState {
                     )
                     WHERE p.puuid IS NOT NULL AND p.puuid <> ''
                     ON CONFLICT(game_id, puuid) DO UPDATE SET
-                        summoner_id = EXCLUDED.summoner_id,
-                        summoner_name = EXCLUDED.summoner_name,
-                        team_id = EXCLUDED.team_id,
-                        champion_id = EXCLUDED.champion_id,
-                        position = EXCLUDED.position,
+                        summoner_id = COALESCE(EXCLUDED.summoner_id, match_participants.summoner_id),
+                        summoner_name = COALESCE(NULLIF(EXCLUDED.summoner_name, ''), match_participants.summoner_name),
+                        team_id = CASE WHEN EXCLUDED.team_id > 0 THEN EXCLUDED.team_id ELSE match_participants.team_id END,
+                        champion_id = CASE WHEN EXCLUDED.champion_id > 0 THEN EXCLUDED.champion_id ELSE match_participants.champion_id END,
+                        position = CASE
+                            WHEN NULLIF(UPPER(EXCLUDED.position), '') IS NOT NULL
+                                 AND UPPER(EXCLUDED.position) NOT IN ('UNKNOWN', 'INVALID', 'NONE')
+                            THEN EXCLUDED.position
+                            ELSE match_participants.position
+                        END,
                         kills = EXCLUDED.kills,
                         deaths = EXCLUDED.deaths,
                         assists = EXCLUDED.assists,

@@ -21,7 +21,7 @@ impl DatabaseState {
         let selected_rows = client
             .query(
                 r#"
-                SELECT m.game_id, m.game_creation, m.source,
+                SELECT m.game_id, m.game_creation, m.queue_id, m.source,
                        gd.game_duration,
                        target.champion_id AS target_champion_id,
                        target.position AS target_position,
@@ -68,6 +68,7 @@ impl DatabaseState {
             .map(|row| SelectedHistoryGame {
                 game_id: row.get("game_id"),
                 game_creation: row.get("game_creation"),
+                queue_id: row.get("queue_id"),
                 source: row.get("source"),
                 game_duration: row.try_get("game_duration").ok(),
                 champion_id: row.get("target_champion_id"),
@@ -221,8 +222,13 @@ impl DatabaseState {
             if detail_available {
                 detail_games += 1;
             }
-            if detail_rows.map(|rows| rows.len()).unwrap_or_default() >= 10 {
-                complete_games += 1;
+            if let Some(rows) = detail_rows {
+                let team_100 = rows.iter().filter(|p| p.team_id == 100).count();
+                let team_200 = rows.iter().filter(|p| p.team_id == 200).count();
+                let unique_puuids: HashSet<&str> = rows.iter().map(|p| p.puuid.as_str()).collect();
+                if rows.len() == 10 && unique_puuids.len() == 10 && team_100 == 5 && team_200 == 5 {
+                    complete_games += 1;
+                }
             }
 
             let metrics = if let Some(target) = target_detail {
@@ -267,8 +273,7 @@ impl DatabaseState {
                     cs_per_minute: duration.and_then(|minutes| {
                         target
                             .total_minions
-                            .zip(target.neutral_minions)
-                            .map(|(minions, neutral)| (minions + neutral) as f64 / minutes)
+                            .map(|minions| (minions + target.neutral_minions.unwrap_or(0)) as f64 / minutes)
                     }),
                     vision_per_minute: duration.and_then(|minutes| {
                         target.vision_score.map(|vision| vision as f64 / minutes)
@@ -311,12 +316,15 @@ impl DatabaseState {
                 .entry(champion_id)
                 .or_default()
                 .add(target_win, &metrics);
-            if supports_position(request.mode_key.as_deref()) && !matches!(position.to_ascii_uppercase().as_str(), "" | "UNKNOWN" | "INVALID" | "APEX" | "NONE") {
+            let game_mode_key = mode_key_for_queue(game.queue_id);
+            if supports_position(request.mode_key.as_deref())
+                && supports_position(Some(game_mode_key))
+                && !matches!(position.to_ascii_uppercase().as_str(), "" | "UNKNOWN" | "INVALID" | "APEX" | "NONE")
+            {
                 by_position
-                .entry(position.clone())
-                .or_default()
-                .add(target_win, &metrics);
-
+                    .entry(position.clone())
+                    .or_default()
+                    .add(target_win, &metrics);
             }
             trend.push(HistoryTrendPoint {
                 game_id: game.game_id,
@@ -556,6 +564,7 @@ impl DatabaseState {
 struct SelectedHistoryGame {
     game_id: i64,
     game_creation: i64,
+    queue_id: i32,
     source: String,
     game_duration: Option<i32>,
     champion_id: i32,
