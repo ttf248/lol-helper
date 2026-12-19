@@ -16,8 +16,114 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  release-gate:
+    name: Check release eligibility
+    runs-on: ubuntu-latest
+    outputs:
+      publish: ${{ steps.release-gate.outputs.publish }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Decide whether this version should be published
+        id: release-gate
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import re
+          import urllib.error
+          import urllib.request
+          from pathlib import Path
+
+          package_version = json.loads(Path("package.json").read_text(encoding="utf-8"))["version"]
+          tauri_version = json.loads(Path("src-tauri/tauri.conf.json").read_text(encoding="utf-8"))["version"]
+          if package_version != tauri_version:
+              raise SystemExit(
+                  f"Version mismatch: package.json={package_version}, "
+                  f"src-tauri/tauri.conf.json={tauri_version}."
+              )
+
+          version_pattern = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\Z")
+
+          def parse_version(value):
+              match = version_pattern.fullmatch(value)
+              if not match:
+                  raise SystemExit(f"Release version must use MAJOR.MINOR.PATCH: {value}")
+              return tuple(int(part) for part in match.groups())
+
+          current_version = parse_version(package_version)
+          event_name = os.environ["GITHUB_EVENT_NAME"]
+          ref_type = os.environ["GITHUB_REF_TYPE"]
+          ref_name = os.environ["GITHUB_REF_NAME"]
+          expected_tag = f"v{package_version}"
+
+          if ref_type == "tag":
+              if ref_name != expected_tag:
+                  raise SystemExit(f"Release tag must be {expected_tag}, got {ref_name}.")
+              publish = True
+              reason = "version tag push or manual tag run"
+          elif event_name == "workflow_dispatch":
+              if ref_type != "branch" or ref_name != "main":
+                  raise SystemExit("Manual releases must be run from the main branch or matching version tag.")
+              publish = True
+              reason = "manual rebuild requested"
+          elif event_name == "push" and ref_type == "branch":
+              if ref_name != "main":
+                  raise SystemExit(f"Automatic releases must run from main, got {ref_name}.")
+
+              headers = {
+                  "Accept": "application/vnd.github+json",
+                  "User-Agent": "lol-helper-release-gate",
+                  "X-GitHub-Api-Version": "2022-11-28",
+              }
+              token = os.environ.get("GITHUB_TOKEN")
+              if token:
+                  headers["Authorization"] = f"Bearer {token}"
+              request = urllib.request.Request(
+                  f"https://api.github.com/repos/{os.environ['GITHUB_REPOSITORY']}/releases/latest",
+                  headers=headers,
+              )
+              try:
+                  with urllib.request.urlopen(request, timeout=30) as response:
+                      latest_release = json.loads(response.read().decode("utf-8"))
+              except urllib.error.HTTPError as error:
+                  if error.code != 404:
+                      raise
+                  latest_release = None
+
+              if latest_release is None:
+                  publish = True
+                  reason = "no published release exists yet"
+              else:
+                  latest_tag = latest_release["tag_name"]
+                  if not latest_tag.startswith("v"):
+                      raise SystemExit(f"Latest release tag must start with v: {latest_tag}")
+                  latest_version = parse_version(latest_tag[1:])
+                  if current_version < latest_version:
+                      raise SystemExit(
+                          f"Version {package_version} is older than the latest release {latest_tag}."
+                      )
+                  publish = current_version > latest_version
+                  reason = (
+                      f"{package_version} is newer than {latest_tag}"
+                      if publish
+                      else f"{package_version} is already the latest published version"
+                  )
+          else:
+              raise SystemExit(f"Unsupported release trigger: {event_name} ({ref_type} {ref_name}).")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"publish={str(publish).lower()}\n")
+          print(f"publish={str(publish).lower()}: {reason}")
+          PY
+
   build-and-release:
     name: Build and publish Windows release
+    needs: release-gate
+    if: needs.release-gate.outputs.publish == 'true'
     runs-on: windows-latest
     permissions:
       contents: write
@@ -72,7 +178,7 @@ jobs:
         with:
           tagName: v__VERSION__
           releaseName: LOL Helper v__VERSION__
-          releaseBody: Windows x64 installers built from the latest synchronized source.
+          releaseBody: Windows x64 installers built from the release source on main.
           releaseDraft: false
           prerelease: false
           generateReleaseNotes: true

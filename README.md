@@ -126,12 +126,13 @@ tests/            Node 单元测试与匿名 IPC fixtures
 | [历史查询优化](docs/history-query-optimization.md) | 并发去重、revision 防竞态、SQL 优化与当前边界 |
 | [日志规范](docs/logging-spec.md) | 文件滚动、单行格式、Tag 表、脱敏规则与排查命令 |
 | [架构验收记录](docs/architecture-validation.md) | 索引实验、端到端验证、启动基准与复验命令 |
+| [发布规则](docs/release-policy.md) | 发版门槛、SemVer 递增、自动发布与重发流程 |
 
 ## 自动发布
 
-工作流位于 [`.github/workflows/release.yml`](.github/workflows/release.yml)。CNB 将 `main` 分支同步到 GitHub 后，GitHub Actions 会读取 `package.json` 与 `src-tauri/tauri.conf.json` 中一致的版本号，构建当前代码，并创建或更新对应的 `v*` Release 和 Windows x64 安装包。也可以推送匹配版本号的 `v*` 标签，或在 GitHub Actions 页面手动运行该工作流。
+发版门槛与版本递增方式见[发布规则](docs/release-policy.md)。CNB 将 `main` 分支同步到 GitHub 后，工作流只在应用版本高于最新 Release 时构建并创建新的 `v<version>` Release；版本未递增时跳过打包。版本号必须在 `package.json` 与 `src-tauri/tauri.conf.json` 中保持一致。匹配版本号的 `v*` 标签或 GitHub Actions 手动运行可用于重发。
 
-两个版本号不一致时，发布会失败并在 Actions 日志中说明原因。
+两个版本号不一致或版本号回退时，发布检查会失败并在 Actions 日志中说明原因。
 
 ## 许可
 
