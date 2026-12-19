@@ -175,7 +175,8 @@ export const hydratePlayerQueueHistory = (
     return existing.request;
   }
 
-  const request = (async (): Promise<QueueHydrationResult> => {
+  let request!: Promise<QueueHydrationResult>;
+  request = (async (): Promise<QueueHydrationResult> => {
     const synced = await syncPlayerModeGames(
       player,
       modeKey,

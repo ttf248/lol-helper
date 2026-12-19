@@ -940,6 +940,7 @@ export const buildPlayerPartyGroups = (
     }
   }
 
+  const observedGames = Array.from(snapshot.games.values());
   return Array.from(groups.values())
     .map((group) => {
       const memberCount = group.teammates.length + 1;
@@ -962,7 +963,7 @@ export const buildPlayerPartyGroups = (
         ...scorePartyEvidence(
           members,
           group.evidence,
-          Array.from(snapshot.games.values()),
+          observedGames,
           now,
           group.games,
         ),

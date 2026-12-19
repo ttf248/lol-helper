@@ -24,47 +24,51 @@ export const buildNetworkAnalysis = (
     })),
   );
   const players = [...friendList, ...enemyList];
-  const edges: RecentNetworkEdge[] = [];
   const evidence = buildHistoryEvidence(snapshots);
+  const edgeMap = new Map<string, RecentNetworkEdge>();
 
-  for (let leftIndex = 0; leftIndex < players.length; leftIndex++) {
-    for (let rightIndex = leftIndex + 1; rightIndex < players.length; rightIndex++) {
-      const left = players[leftIndex];
-      const right = players[rightIndex];
-      let sameTeamGames = 0;
-      let opposedGames = 0;
-      let sourceWins = 0;
-      let sameTeamWins = 0;
-      let targetWins = 0;
-      for (const game of evidence.values()) {
-        const source = game ? findPlayerParticipant(game, left) : undefined;
-        const target = game ? findPlayerParticipant(game, right) : undefined;
-        if (!source || !target) continue;
-        if (source === target || source.teamId <= 0 || target.teamId <= 0) continue;
-        if (source.teamId === target.teamId) {
-          sameTeamGames += 1;
-          if (source.win) sameTeamWins++;
-        } else {
-          opposedGames += 1;
+  // 单遍扫描每场证据，找出在场的 ≤10 名玩家后更新 ≤45 条边，避免 O(P² × G) 重复查表。
+  for (const game of evidence.values()) {
+    const present: Array<{ index: number; puuid: string; teamId: number; win: boolean; participant: unknown }> = [];
+    for (let i = 0; i < players.length; i++) {
+      const participant = findPlayerParticipant(game, players[i]);
+      if (!participant || participant.teamId <= 0) continue;
+      present.push({ index: i, puuid: players[i].puuid, teamId: participant.teamId, win: participant.win, participant });
+    }
+    for (let a = 0; a < present.length; a++) {
+      for (let b = a + 1; b < present.length; b++) {
+        const left = present[a];
+        const right = present[b];
+        if (left.participant === right.participant) continue;
+        const key = `${left.index}:${right.index}`;
+        let edge = edgeMap.get(key);
+        if (!edge) {
+          edge = {
+            source: left.puuid,
+            target: right.puuid,
+            sharedGames: 0,
+            sameTeamGames: 0,
+            opposedGames: 0,
+            sourceWins: 0,
+            sameTeamWins: 0,
+            targetWins: 0,
+          };
+          edgeMap.set(key, edge);
         }
-        sourceWins += source.win ? 1 : 0;
-        targetWins += target.win ? 1 : 0;
+        edge.sharedGames += 1;
+        if (left.teamId === right.teamId) {
+          edge.sameTeamGames += 1;
+          if (left.win) edge.sameTeamWins += 1;
+        } else {
+          edge.opposedGames += 1;
+        }
+        if (left.win) edge.sourceWins += 1;
+        if (right.win) edge.targetWins += 1;
       }
-      const sharedGames = sameTeamGames + opposedGames;
-      if (sharedGames === 0) continue;
-      edges.push({
-        source: left.puuid,
-        target: right.puuid,
-        sharedGames,
-        sameTeamGames,
-        opposedGames,
-        sourceWins,
-        sameTeamWins,
-        targetWins,
-      });
     }
   }
 
+  const edges = Array.from(edgeMap.values());
   const availableGames = evidence.size;
   return { nodes, edges, availableGames };
 };
