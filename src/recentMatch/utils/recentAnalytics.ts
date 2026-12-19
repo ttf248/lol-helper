@@ -1,6 +1,6 @@
 import { clearAnalysisSources, queueHydration } from "./analysisSources";
 import { clearTeamAnalysis } from "./teamAnalysis";
-import { PlayerRecentAnalysis, RecentNetworkAnalysis, RecentSumInfo } from "@/recentMatch/utils/queryTypes";
+import { PlayerModerationInfo, PlayerRecentAnalysis, RecentNetworkAnalysis, RecentSumInfo } from "@/recentMatch/utils/queryTypes";
 import { emptyModeration, hasParticipantRoster, sortGames, type NormalizedHistoryGame, type PlayerHistorySnapshot, type RecentAnalysisProgress, uniqueGames } from "./analysisHistory";
 import { HISTORY_CONCURRENCY, historyKey, hydratePlayerQueueHistory, loadModerationMap, loadPlayerHistory, mapWithConcurrency, type PlayerAnalysisProgressHandler, type QueueHydrationResult } from "./analysisSources";
 import { clearParticipantLookupCache, findPlayerParticipant, participantMatchesPlayer } from "@/recentMatch/utils/participantLookup";
@@ -519,8 +519,25 @@ export const loadRecentTeamAnalysis = async (
     message: "正在读取本地历史缓存",
   });
 
-  // 举报记录不是首屏最近 10 场分析的前置条件，与缓存读取并行执行。
-  const moderationPromise = loadModerationMap(players, !localOnly);
+  // 举报记录不是首屏最近 10 场分析的前置条件，与缓存读取并行执行；
+  // 远端刷新完成后仅叠加 overlay，避免重新扫描历史。
+  let activeSnapshotMap: Map<string, PlayerHistorySnapshot> | null = null;
+  let activeTeamEvidence: readonly [Map<number, NormalizedHistoryGame>, Map<number, NormalizedHistoryGame>] | undefined;
+  let latestModerationMap: Map<string, PlayerModerationInfo> | null = null;
+  const moderationPromise = loadModerationMap(players, !localOnly, (updatedMap) => {
+    latestModerationMap = updatedMap;
+    if (activeSnapshotMap) {
+      applyTeamAnalysis(
+        friendList,
+        enemyList,
+        activeSnapshotMap,
+        updatedMap,
+        queueId,
+        currentGameId,
+        activeTeamEvidence,
+      );
+    }
+  });
   const teamEvidencePromise = Promise.all([
     loadTeamPartyEvidence(friendList, queueId),
     loadTeamPartyEvidence(enemyList, queueId),
@@ -542,6 +559,8 @@ export const loadRecentTeamAnalysis = async (
     players.map((player, index) => [player.puuid, snapshots[index]]),
   );
   const initialTeamEvidence = await teamEvidencePromise;
+  activeSnapshotMap = snapshotMap;
+  activeTeamEvidence = initialTeamEvidence;
 
   // 第一阶段先基于当前对局 + 最近 4 场完成开黑初筛，个人统计仍沿用
   // 缓存中的近期样本；先使用空的举报结果，避免外部举报服务拖慢首屏。
@@ -549,7 +568,7 @@ export const loadRecentTeamAnalysis = async (
     friendList,
     enemyList,
     snapshotMap,
-    new Map(players.map((player) => [player.puuid, emptyModeration()])),
+    latestModerationMap || new Map(players.map((player) => [player.puuid, emptyModeration()])),
     queueId,
     currentGameId,
     initialTeamEvidence,
@@ -631,12 +650,13 @@ export const loadRecentTeamAnalysis = async (
   );
 
   const moderationMap = await moderationPromise;
+  latestModerationMap = latestModerationMap || moderationMap;
   // 举报记录完成后刷新最近 5 局初筛和已有的个人结果，不影响历史补全任务。
   applyTeamAnalysis(
     friendList,
     enemyList,
     snapshotMap,
-    moderationMap,
+    latestModerationMap,
     queueId,
     currentGameId,
     initialTeamEvidence,
@@ -699,11 +719,13 @@ export const loadRecentTeamAnalysis = async (
     loadTeamPartyEvidence(friendList, queueId),
     loadTeamPartyEvidence(enemyList, queueId),
   ] as const);
+  activeSnapshotMap = hydratedSnapshotMap;
+  activeTeamEvidence = hydratedTeamEvidence;
   applyTeamAnalysis(
     friendList,
     enemyList,
     hydratedSnapshotMap,
-    moderationMap,
+    latestModerationMap || moderationMap,
     queueId,
     currentGameId,
     hydratedTeamEvidence,

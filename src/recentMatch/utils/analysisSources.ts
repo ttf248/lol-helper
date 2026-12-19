@@ -193,14 +193,21 @@ export const hydratePlayerQueueHistory = (
         games,
       });
     }
-    return {
+    const result: QueueHydrationResult = {
       games,
       source: synced.source,
       sourceEndpoints: synced.sourceEndpoints,
       coverage: synced.coverage,
       recentHistoryVerified: synced.recentHistoryVerified,
     };
+    if (!result.recentHistoryVerified && queueHydration.get(key)?.request === request) {
+      queueHydration.delete(key);
+    }
+    return result;
   })().catch((error) => {
+    if (queueHydration.get(key)?.request === request) {
+      queueHydration.delete(key);
+    }
     logger.warn({
       tag: "recent.analysis",
       message: "服务器历史补全失败",
@@ -367,6 +374,7 @@ const toModerationRecord = (record: RawModerationRecord): ModerationRecord => ({
 export const loadModerationMap = async (
   players: RecentSumInfo[],
   allowRemote = true,
+  onUpdated?: (updatedMap: Map<string, PlayerModerationInfo>) => void,
 ): Promise<Map<string, PlayerModerationInfo>> => {
   const result = new Map<string, PlayerModerationInfo>();
   players.forEach((player) => result.set(player.puuid, emptyModeration()));
@@ -390,21 +398,27 @@ export const loadModerationMap = async (
     const haterList = await new BlackList().querySumDetails(sumIds, false);
     if (!haterList) return;
     const updated = new Map<number, PlayerModerationInfo>();
+    const updatedByPuuid = new Map(result);
     for (const player of players) {
       const hater = haterList.find(
         (item) => String(item.sumId) === String(player.summonerId),
       );
       const records = (hater?.blacklist || []).map(toModerationRecord);
-      if (player.summonerId > 0) updated.set(player.summonerId, {
-        available: true,
-        marked: records.some((record) => record.isShow),
-        reportCount: records.length,
-        blacklistCount: records.filter((record) => record.isShow).length,
-        positiveCount: records.filter((record) => !record.isShow).length,
-        records,
-      });
+      if (player.summonerId > 0) {
+        const info: PlayerModerationInfo = {
+          available: true,
+          marked: records.some((record) => record.isShow),
+          reportCount: records.length,
+          blacklistCount: records.filter((record) => record.isShow).length,
+          positiveCount: records.filter((record) => !record.isShow).length,
+          records,
+        };
+        updated.set(player.summonerId, info);
+        updatedByPuuid.set(player.puuid, info);
+      }
     }
     await cacheModeration(platform, [...updated].map(([summonerId, info]) => ({ ...info, summonerId })));
+    onUpdated?.(updatedByPuuid);
   })().catch(error => {
     logger.warn({
       tag: "recent.analysis.moderation",

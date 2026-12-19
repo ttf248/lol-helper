@@ -404,8 +404,8 @@ export const cacheHistory = async (request: {
   try {
     await invoke("cache_match_history", { request: payload });
     databaseCacheRevision += 1;
-    // 写入成功后清掉同 puuid 的 history / playerSummary 缓存，下次读取会
-    // 重新走 invoke。summaryCache 是全局统计，不受影响。
+    // Rust 端写入时会同步失效全局 summary_cache，前端一并清空保持口径一致。
+    summaryCache.current = null;
     for (const key of Array.from(historyCache.keys())) {
       if (key.startsWith(`${request.puuid}|`)) {
         historyCache.delete(key);
