@@ -1,3 +1,4 @@
+const assert = require('node:assert/strict');
 const { performance } = require('node:perf_hooks');
 const { createLoader } = require('../tests/load-ts.cjs');
 const file = 'src/shared/domain/party/teamAnalysis.ts';
@@ -28,6 +29,7 @@ for (const scenario of ['shared','dense','sparse']) {
     return +(performance.now() - start).toFixed(2);
   };
   const initialMs = run(snapshots, new Map());
+  assert.ok(players.every(p => p.recentAnalysis.actualGames === 500));
   const overlayMs = run(snapshots, new Map(players.map(p => [p.puuid, { available: true, records: [] }])));
   const updated = new Map(snapshots);
   const old = snapshots.get('p0');
@@ -35,6 +37,8 @@ for (const scenario of ['shared','dense','sparse']) {
   games.set(10000, { gameId: 10000, gameCreation: now + 1, queueId: 420, participants: roster });
   updated.set('p0', { ...old, games });
   const updateMs = run(updated, new Map());
+  assert.equal(players[0].recentAnalysis.actualGames, 501);
+  assert.equal(players[1].recentAnalysis.actualGames, 500);
   if (process.env.PARTY_BUDGET_MS && Math.max(initialMs, updateMs) > Number(process.env.PARTY_BUDGET_MS)) {
     process.exitCode = 1;
   }

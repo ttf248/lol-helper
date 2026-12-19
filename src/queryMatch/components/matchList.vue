@@ -87,7 +87,7 @@ const hoverSummary = (match: any) => {
                   </n-tag>
                 </div>
                 <div class="match-history-meta">
-                  <span class="match-meta-time">{{ formatDateTime(match.matchTime, match.startTime) }}</span>
+                  <span class="match-meta-time">{{ match.matchTime }} <span class="match-clock">{{ match.startTime }}</span></span>
                   <span class="match-history-meta-game" :title="match.gameModel">
                     {{ match.gameModel }}
                     <span
@@ -282,5 +282,10 @@ const hoverSummary = (match: any) => {
   margin-top: 4px;
   font-size: var(--text-xs);
   color: var(--text-muted);
+}
+@media (max-width: 1199px) {
+  .match-clock { display: none; }
+  .match-history-meta { gap: 4px; }
+  .match-history-list :deep(.n-list-item) { padding-inline: 6px; }
 }
 </style>

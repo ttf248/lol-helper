@@ -233,7 +233,7 @@ const searchSummoner = () => {
     min-height: 0;
     min-width: 0;
     justify-content: space-between;
-    gap: 24px;
+    gap: clamp(8px, 1.4vw, 24px);
 }
 
 .match-teams :deep(.match-details-column) {

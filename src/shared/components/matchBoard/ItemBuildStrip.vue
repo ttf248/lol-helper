@@ -47,16 +47,20 @@ const onError = (event: Event) => {
 
 <style scoped>
 .item-build-strip {
-  display: inline-flex;
+  display: flex;
+  width: 100%;
+  min-width: 0;
   align-items: center;
   gap: 3px;
   flex-shrink: 0;
 }
 
 .item-slot {
-  width: var(--slot-size);
-  height: var(--slot-size);
-  flex: 0 0 var(--slot-size);
+  width: min(var(--slot-size), calc((100% - 22px) / 7));
+  height: auto;
+  aspect-ratio: 1;
+  min-width: 0;
+  flex: 0 0 auto;
   border-radius: var(--radius-xs);
   display: block;
 }

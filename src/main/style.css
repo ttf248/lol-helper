@@ -136,8 +136,8 @@ body {
 }
 
 .query-profile {
-    flex: 0 0 254px;
-    width: 254px;
+    flex: 0 0 clamp(212px, 21vw, 270px);
+    width: clamp(212px, 21vw, 270px);
     min-height: 0;
 }
 

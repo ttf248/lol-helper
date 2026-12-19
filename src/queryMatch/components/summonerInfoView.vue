@@ -134,7 +134,7 @@ watch(
         <div class="profile-meta">
           <div class="profile-name-row">
             <span class="profile-name" data-copyable>
-              <n-ellipsis style="max-width: 146px">
+              <n-ellipsis style="max-width: min(100%, 146px)">
                 {{ sumInfo.info.name }}
               </n-ellipsis>
             </span>
@@ -245,9 +245,8 @@ watch(
 <style scoped>
 .summoner-panel {
   display: flex;
-  flex: 0 0 260px;
   flex-direction: column;
-  width: 260px;
+  min-width: 0;
   min-height: 0;
   gap: 10px;
 }

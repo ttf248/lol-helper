@@ -23,6 +23,9 @@ jobs:
           workspaces: src-tauri -> target
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
+      - run: pnpm run bench:party
+        env:
+          PARTY_BUDGET_MS: "3000"
       - run: pnpm exec vue-tsc --noEmit
       - run: pnpm run build
       - uses: actions/setup-python@v5

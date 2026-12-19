@@ -1,7 +1,6 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import ItemBuildStrip from "@/shared/components/matchBoard/ItemBuildStrip.vue";
 import { assetPlaceholder } from "@/utils/assetUrl";
-import { getItemImgUrl } from "@/lcu/utils";
 import { NAvatar, NEllipsis, NPopover, NTag } from "naive-ui";
 import { SummonerDetailInfo } from "@/shared/types/MatchDetail";
 import type { PartyGroupAnalysis } from "@/shared/types/queryTypes";
@@ -21,18 +20,6 @@ const { summoner, isOne, partyGroup, selfPuuid, partyColor, partyOrdinal } = def
   partyColor?: string;
   partyOrdinal?: number;
 }>();
-
-const itemSlots = computed(() => {
-  const raw = Array.isArray(summoner.items) ? summoner.items : [];
-  return Array.from({ length: 7 }, (_, idx) => Number(raw[idx] || 0));
-});
-
-const handleItemError = (event: Event) => {
-  const img = event.target as HTMLImageElement | null;
-  if (img && img.src !== assetPlaceholder) {
-    img.src = assetPlaceholder;
-  }
-};
 
 const partyTagType = () => {
   if (!partyGroup) return "default";
@@ -74,25 +61,7 @@ const partyOrdinalLabel = () => {
     </div>
 
     <div class="sum-detail-main">
-      <div class="item-strip">
-        <template v-for="(itemId, idx) in itemSlots" :key="`${idx}-${itemId}`">
-          <img
-            v-if="itemId > 0"
-            class="itemClass"
-            :class="{ 'item-trinket': idx === 6 }"
-            :src="getItemImgUrl(itemId)"
-            loading="lazy"
-            alt=""
-            @error="handleItemError"
-          />
-          <span
-            v-else
-            class="item-empty-slot"
-            :class="{ 'item-trinket': idx === 6 }"
-            aria-hidden="true"
-          ></span>
-        </template>
-      </div>
+      <ItemBuildStrip :items="summoner.items ?? []" />
 
       <div class="name-kda-row">
         <span
@@ -100,7 +69,7 @@ const partyOrdinalLabel = () => {
           :class="summoner.isCurSum ? 'currentSumColor slideSum' : 'nameDiv--normal'"
           data-copyable
         >
-          <n-ellipsis style="max-width: 170px">
+          <n-ellipsis style="max-width: min(100%, 170px)">
             {{ summoner.name }}
           </n-ellipsis>
         </span>
@@ -171,31 +140,6 @@ const partyOrdinalLabel = () => {
   justify-content: center;
   gap: 4px;
   min-width: 0;
-}
-
-.item-strip {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-}
-
-.itemClass,
-.item-empty-slot {
-  width: 24px;
-  height: 24px;
-  border-radius: var(--radius-xs);
-  flex: 0 0 24px;
-}
-
-.item-empty-slot {
-  background: var(--surface-subtle);
-  border: 1px solid var(--border-subtle);
-  box-sizing: border-box;
-}
-
-.item-trinket {
-  margin-left: 4px;
-  border-radius: 50%;
 }
 
 .name-kda-row {

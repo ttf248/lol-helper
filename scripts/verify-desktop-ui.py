@@ -119,9 +119,15 @@ with sync_playwright() as pw:
         for w,h in [(960,560),(1024,600),(1080,680),(1220,780),(1366,768),(1920,1080)]:
             page.set_viewport_size({"width": w, "height": h})
             page.wait_for_timeout(150)
+            if os.getenv("FRANK_UI_SCREENSHOTS"):
+                page.screenshot(path=str(Path(os.environ["FRANK_UI_SCREENSHOTS"]) / f"frank-main-{w}.png"))
             assert page.evaluate(
                 "document.documentElement.scrollWidth <= innerWidth+1"
             ), ("overflow", w)
+            assert page.locator(".item-build-strip").count() == 10
+            assert page.locator(".item-build-strip").evaluate_all(
+                "strips=>strips.every(s=>s.scrollWidth<=s.clientWidth+1 && s.children.length===7)"
+            ), ("equipment overflow", w)
         print("main: document width verified from 960 to 1920", flush=True)
         page.get_by_role("button", name="打开设置").click()
         page.locator("input[type=radio][value=dark]").click()
@@ -227,6 +233,8 @@ with sync_playwright() as pw:
             "document.querySelectorAll('.history-grid button').length === 20",
             timeout=10000,
         )
+        assert replay.locator(".evidence-grid").count() == 1
+        assert replay.locator(".evidence-timeline button").count() == 8
         replay.locator(".history-grid button").nth(19).click()
         replay.locator(".n-drawer").first.wait_for(timeout=6000)
         assert not any(
@@ -242,6 +250,20 @@ with sync_playwright() as pw:
             "replay: ten player cards, twentieth match drawer, no live LCU/SGP calls",
             flush=True,
         )
+        replay.evaluate("""async () => {
+            for (let index = 0; index < 10; index++) {
+                await window.__TAURI_INTERNALS__.invoke('plugin:event|emit', {
+                    event:'load_replay_game', payload:10001 + index,
+                });
+                await new Promise(resolve => setTimeout(resolve, 8));
+            }
+        }""")
+        replay.wait_for_function("""document.body.textContent.includes('#10010') &&
+            document.querySelectorAll('.team-player').length===10 &&
+            window.__workerResults>=2 && document.querySelector('.dashboard-loading')?.textContent.includes('10/10')""")
+        replay.locator(".n-drawer:visible").first.wait_for(state="hidden")
+        assert replay.locator(".team-player").count() == 10
+        print("replay: latest of ten rapid switches rendered", flush=True)
         session = context.new_page()
         session.on("pageerror", lambda e: errors.append(str(e)))
         session.goto(base + "/src/main/index.html")
