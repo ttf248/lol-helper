@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Ref, ref, watch } from "vue";
 import { NDrawer, NDrawerContent, NResult, NSpin } from "naive-ui";
+import MatchBoardPanel from "@/shared/components/matchBoard/MatchBoardPanel.vue";
 import MatchDetails from "./matchDetails.vue";
 import MatchConHeader from "./matchConHeader.vue";
 import MatchDrawer from "@/queryMatch/common/matchDrawer.vue";
@@ -153,24 +154,28 @@ const searchSummoner = () => {
             :source-title="sourceTitle"
             @select="rotatedIndex = $event"
         />
-        <div class="match-teams">
-            <match-details
-                @open-drawer="openMatchDra" @navigate="emits('changeSum',$event)" :allow-navigation="!isGameIn"
-                :summoner-list="teamOne"
-                :summoner-id="summonerId"
-                :show-mode="titleArr[rotatedIndex][0]"
-                :is-one="true"
-                :party-groups="matchPartyGroups"
-            />
-            <match-details
-                @open-drawer="openMatchDra" @navigate="emits('changeSum',$event)" :allow-navigation="!isGameIn"
-                :summoner-list="teamTwo"
-                :summoner-id="summonerId"
-                :show-mode="titleArr[rotatedIndex][0]"
-                :is-one="false"
-                :party-groups="matchPartyGroups"
-            />
-        </div>
+        <match-board-panel :variant="isGameIn ? 'compact-drawer' : 'postgame'">
+            <template #ally-body>
+                <match-details
+                    @open-drawer="openMatchDra" @navigate="emits('changeSum',$event)" :allow-navigation="!isGameIn"
+                    :summoner-list="teamOne"
+                    :summoner-id="summonerId"
+                    :show-mode="titleArr[rotatedIndex][0]"
+                    :is-one="true"
+                    :party-groups="matchPartyGroups"
+                />
+            </template>
+            <template #enemy-body>
+                <match-details
+                    @open-drawer="openMatchDra" @navigate="emits('changeSum',$event)" :allow-navigation="!isGameIn"
+                    :summoner-list="teamTwo"
+                    :summoner-id="summonerId"
+                    :show-mode="titleArr[rotatedIndex][0]"
+                    :is-one="false"
+                    :party-groups="matchPartyGroups"
+                />
+            </template>
+        </match-board-panel>
     </div>
 
     <match-details-fighter

@@ -2,7 +2,7 @@
 import { computed, defineAsyncComponent, onMounted, onBeforeUnmount, reactive, ref, Ref } from "vue";
 import QuerySummoner from "@/recentMatch/utils/querySummoner";
 import Dashboard from "@/recentMatch/components/dashboard.vue";
-import RecentMatchList from "@/recentMatch/components/recentMatchList.vue";
+import TeamScoutingBoard from "@/recentMatch/components/TeamScoutingBoard.vue";
 import {
     ChampInfoTypes,
     ChampTinyTypes,
@@ -447,19 +447,10 @@ const getChampInfoList = async (champId: number, request: number) => {
         </n-result>
 
         <div v-else class="team-columns">
-            <recent-match-list
+            <team-scouting-board
                 @show-detail="openDetailDrawer"
-                :sum-list="friendList"
-                :queue-id="queueId"
-                :is-fri="true"
-                :analysis-loading="recentAnalysisLoading"
-                :loading-state="loadingState"
-            />
-            <recent-match-list
-                @show-detail="openDetailDrawer"
-                :sum-list="enemyList"
-                :queue-id="queueId"
-                :is-fri="false"
+                :ally-list="friendList"
+                :enemy-list="enemyList"
                 :analysis-loading="recentAnalysisLoading"
                 :loading-state="loadingState"
             />
