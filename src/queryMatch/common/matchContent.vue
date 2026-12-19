@@ -11,7 +11,7 @@ import type { PartyGroupAnalysis } from "@/recentMatch/utils/queryTypes";
 import { loadMatchPartyAnalysis } from "@/queryMatch/composables/useMatchPartyAnalysis";
 
 const emits = defineEmits(["changeSum"]);
-const { teamOne, teamTwo, headerInfo, summonerId, queueId, isGameIn, gameId } =
+const { teamOne, teamTwo, headerInfo, summonerId, queueId, isGameIn, gameId, sourceListLabel, sourceDetailLabel, sourceTitle } =
     defineProps<{
         teamOne: SummonerDetailInfo[];
         teamTwo: SummonerDetailInfo[];
@@ -20,6 +20,9 @@ const { teamOne, teamTwo, headerInfo, summonerId, queueId, isGameIn, gameId } =
         summonerId: number;
         isGameIn: boolean;
         gameId?: number;
+        sourceListLabel?: string | null;
+        sourceDetailLabel?: string | null;
+        sourceTitle?: string;
     }>();
 
 // 首页开黑组合分析：本场载入后异步从 PG 缓存拉取，结果通过
@@ -141,8 +144,13 @@ const searchSummoner = () => {
 <template>
     <div class="match-content-standard" v-if="queueId !== 1700">
         <match-con-header
-            :selected="rotatedIndex" :game-id="isGameIn ? undefined : gameId" :won="teamOne[0]?.isWin ?? false"
+            :selected="rotatedIndex"
+            :game-id="isGameIn ? undefined : gameId"
+            :won="teamOne[0]?.isWin ?? false"
             :title-list="headerInfo"
+            :source-list-label="sourceListLabel"
+            :source-detail-label="sourceDetailLabel"
+            :source-title="sourceTitle"
             @select="rotatedIndex = $event"
         />
         <div class="match-teams">

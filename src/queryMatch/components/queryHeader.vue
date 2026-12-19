@@ -434,16 +434,24 @@ const pageChange = (page: number) => {
                 type="success" class="search-button">
         查询
       </n-button>
-      <n-select size="small" v-model:value="selectVal"
-                :disabled="inputVal!==''"
-                @update:value="changeMatchMode"
-                :options="options" class="mode-select"/>
+      <n-select
+        v-show="matchStore.activeTab === 'matches'"
+        size="small"
+        v-model:value="selectVal"
+        :disabled="inputVal !== ''"
+        @update:value="changeMatchMode"
+        :options="options"
+        class="mode-select"
+      />
 
-      <n-pagination v-model:page="pageVal"
-                    @update-page="pageChange"
-                    :page-slot="5"
-                    :page-count="matchStore.matchPageCount"
-                    class="match-pagination"/>
+      <n-pagination
+        v-show="matchStore.activeTab === 'matches'"
+        v-model:page="pageVal"
+        @update-page="pageChange"
+        :page-slot="5"
+        :page-count="matchStore.matchPageCount"
+        class="match-pagination"
+      />
 
     </div>
     <n-space class="header-actions" :size="[4, 0]">
@@ -495,7 +503,7 @@ const pageChange = (page: number) => {
   display: flex;
   align-items: center;
   min-width: 0;
-  height: 40px;
+  height: 48px;
   gap: 12px;
 }
 
@@ -512,13 +520,6 @@ const pageChange = (page: number) => {
   gap: 10px;
 }
 
-.history-cache-status {
-  max-width: 280px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .force-refresh-history {
   padding: 0 8px;
 }
@@ -530,9 +531,9 @@ const pageChange = (page: number) => {
 }
 
 .search-input {
-  flex: 0 1 190px;
-  width: 190px;
-  min-width: 120px;
+  flex: 0 1 240px;
+  width: 240px;
+  min-width: 140px;
 }
 
 .search-button {
@@ -607,6 +608,5 @@ const pageChange = (page: number) => {
     display: none;
   }
 }
-.search-input { flex: 0 1 240px; width: 220px; }
 </style>
 
