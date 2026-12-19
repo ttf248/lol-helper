@@ -37,17 +37,19 @@ flowchart LR
 
 - **历史分析**：窗口快照（Rust `history_analysis_snapshot`）与全量关系分析并行读取。仅在 `result = 'all'` 时展示连续胜负；`game_duration < 300s` 的对局不计入每分钟指标；`cs_per_minute` 在 `total_minions` 存在时将缺失的 `neutral_minions` 视为 `0`；位置统计同时检查查询模式与单局自身队列，自动跳过 ARAM/海克斯大乱斗。
 - **实时与复盘面板**：实时对局优先读 `gameflow` 会话，缺失时回退本机 Live Client Data；传入 `replayGameId` 时先读 `game_sessions`，再从 PG 十人详情重建。队伍胜率由 `src/shared/domain/teamMetrics.ts` 的 `computeTeamSummary` 统一计算。
-- **举报数据**：优先读取 PG 缓存；在线且允许远端刷新时异步请求举报服务，写入 PG 后通过 `onUpdated` 回调触发 `applyTeamAnalysis` 仅叠加 overlay 更新界面。连续失败 2 次后暂停远端更新 10 分钟。
+- 阵容历史先批量读取本地分页和双方证据。后续阶段复用 Worker 中未变化的比赛，只传递增量。切换复盘时取消旧任务，过期结果不能覆盖当前阵容。
+- 个人样本最多取 500 场。近期表现单列最近 20 场，历史加权指标使用已加载样本。共享对局不增加玩家的个人样本数。
+- **举报数据**：优先读取 PG 缓存；在线且允许远端刷新时异步请求举报服务，写入 PG 后通过 `onUpdated` 回调触发 `overlayModeration` 更新展示，沿用已有评分。连续失败 2 次后暂停远端更新 10 分钟。
 
 ## 4. 缓存层级与失效规则
 
 | 缓存 | 位置 | 上限 / TTL | 失效策略 |
 | --- | --- | --- | --- |
-| `summaryCache` | `databaseCache.ts` | 1 项 / 30s | `cacheHistory` 写入成功或 `resetDatabaseCache` 时置空（与 Rust `summary_cache` 对齐） |
-| `historyCache` | `databaseCache.ts` | 64 项 / 10s | 按 `puuid` 前缀失效；写入时递增 `databaseCacheRevision` |
-| `teamHistoryCache` | `databaseCache.ts` | 12 项 / 10s | `cacheHistory` 写入后清空 |
-| `historyAnalysisCache` | `databaseCache.ts` | 24 项 / 30s | 按 `puuid` 前缀失效 |
+| `summaryCache` | `cacheCoordinator.ts` | 1 项 / 30s | `cacheHistory` 写入成功或 `resetDatabaseCache` 时置空（与 Rust `summary_cache` 对齐） |
+| `historyCache` | `cacheCoordinator.ts` | 64 项 / 10s | 按受影响参与者的 `puuid` 前缀失效；写入时递增 `databaseCacheRevision` |
+| `teamHistoryCache` | `cacheCoordinator.ts` | 12 项 / 10s | `cacheHistory` 写入后清空 |
+| `historyAnalysisCache` | `cacheCoordinator.ts` | 24 项 / 30s | 按受影响参与者的 `puuid` 前缀失效 |
 | `playerAnalysisCache` | `recentAnalytics.ts` | 12 项 / 5min | `databaseCacheRevision` 变更或分析期间发生写入时不缓存 |
 | `queueHydration` | `analysisSources.ts` | 64 项 | 失败或 `recentHistoryVerified === false` 时立即移除以允许重试 |
 | `matchPartyCache` / `analysisResultCache` | `useMatchPartyAnalysis.ts` | 50 项 | `databaseCacheRevision` 变更时清空，key 含 `modeKey` 与 `excludeGameId` |
-| `historyEvidence` / `partyMembership` / `participantLookup` | `recentMatch/utils/` | `WeakMap` | 快照及对局对象不可变；替换对象自动回收 |
+| `historyEvidence` / `partyMembership` / `participantLookup` | `shared/domain/party/` 与 `shared/domain/history/` | `WeakMap` | 快照及对局对象不可变；替换对象自动回收 |

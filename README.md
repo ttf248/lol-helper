@@ -99,7 +99,7 @@ src/
 ├─ lcu/           LCU / SGP REST 接口封装
 ├─ main/          主窗口与分组设置抽屉
 ├─ queryMatch/    召唤师搜索、战绩分页、单局详情与历史分析（含 analytics/ 子组件）
-├─ recentMatch/   全景战绩分析 / 实时与离线复盘面板、组队关系分析引擎
+├─ recentMatch/   全景战绩分析 / 实时与离线复盘面板（组队引擎位于 shared/domain/party）
 ├─ shared/        跨窗口共享层（tokens、types、services/db、domain、MatchBoardPanel）
 └─ utils/         LCU 状态、日志桥接、LRU、资源 URL 与导航工具
 src-tauri/src/

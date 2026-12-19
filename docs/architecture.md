@@ -31,7 +31,10 @@ WebView2 多窗口前端（Vue 3 + TypeScript + Pinia + Naive UI）
 | `src/shared/` | 跨窗口共享内核：`styles/tokens.css`、类型契约、配置/HTTP/窗口桥接、`services/db/`、`domain/`（`teamMetrics`、`format`、`matchMode`、`analytics/trend`、`party`）、`components/matchBoard/MatchBoardPanel` |
 | `src/main/` | 主窗口入口、离线空状态与分组设置抽屉 |
 | `src/queryMatch/` | 召唤师搜索、战绩分页、单局详情、历史分析（`components/analytics/` 6 个子组件）与 `useMatchPartyAnalysis` |
-| `src/recentMatch/` | 全景分析/复盘面板、双通道组队关系引擎（`partyScoring`、`partyMembership`、`historyEvidence`、`playerAndPartyStats`、`teamAnalysis`、`recentAnalytics`） |
+| `src/recentMatch/` | 实时与离线复盘、分阶段加载历史、调度分析 Worker，Worker 不可用时在本地计算 |
+| `src/shared/domain/history/` | 历史标准化、身份匹配与完整度判断 |
+| `src/shared/domain/party/` | 对局证据、双通道组队判定、交手统计、关系评分与展示排序 |
+| `src/shared/services/db/` | 保留 `databaseCache.ts` 入口，按历史、详情、档案、英雄与分析拆分读写，统一协调缓存和并发请求 |
 | `src/background/` | 隐藏后台窗口：订阅游戏流程事件、维护托盘入口、创建/复用业务窗口 |
 | `src/lcu/` | LCU 与 SGP REST 请求封装、Token 单飞刷新与 401 重试 |
 | `src/utils/` | `lcuStatus`、脱敏日志桥接 `logBridge`、`lru`、导航与主题总线 `themeBus` |
@@ -45,6 +48,8 @@ WebView2 多窗口前端（Vue 3 + TypeScript + Pinia + Naive UI）
 3. **跨窗口复用**：`recentMatchWindow` 可从托盘独立打开，也可通过 `replayGameId` 参数离线复盘本地十人阵容。
 4. **主题即时同步**：设置抽屉切换亮暗模式后广播 `theme_changed`，同步更新所有已打开窗口与 Naive UI 主题。
 
+5. 主窗口和复盘窗口按可用宽度调整布局。装备栏按容器宽度分配七个格位，给查询按钮预留空间。
+
 ## 4. Rust 宿主核心职责
 
 - **连接管理（`src-tauri/src/lcu/connection.rs`）**：唯一的 `LcuConnectionManager`。PID、端口、大区或凭证变化时替换会话、递增 `generation` 并切换 WebSocket 订阅；守护任务按 `2s -> 3s -> 5s` 退避轮询。
@@ -54,6 +59,8 @@ WebView2 多窗口前端（Vue 3 + TypeScript + Pinia + Naive UI）
   - 使用 `pg_advisory_xact_lock` 与 `schema_migrations` 原子迁移到 **Schema v6**；
   - 设置页重连数据库时先验证候选连接池并完成迁移，成功后再替换活动池，失败则保留原健康连接。
 - **图片缓存（`src-tauri/src/asset_cache.rs`）**：拦截 `asset-cache://localhost`，写入按文件路径串行化，首次盘点后按字节差增量记账，超过 256 MiB 触发淘汰；离线缺失时回退内置 SVG 占位图。
+
+阵容历史通过 `get_cached_roster_history` 批量读取。宿主写入后发送 `history_changed` 或 `session_changed`，各窗口按参与者和对局清理缓存。
 
 ## 5. 权限模型与开发启动
 

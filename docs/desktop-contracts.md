@@ -12,12 +12,13 @@
 | `is_game_start` | `src/background/` | 判断是否进入游戏 |
 | `get_ingame_players` | `src/recentMatch/utils/querySummoner.ts` | 读取 Live Client Data 玩家列表 |
 | `init_keyboard` / `listen_for_client_start` | `src/background/background.ts` | 全局热键与客户端启动监听 |
-| `start_tracking_loop` / `sync_tracker_config` | `src/background/utils/creatWindow.ts`、`src/main/common/setting.vue` | LOL 窗口跟踪与贴边配置 |
+| `start_tracking_loop` / `sync_tracker_config` | `src/main/main.ts`、`src/main/common/setting.vue` | LOL 窗口跟踪与贴边配置 |
 | `get_lol_region` / `start_listener` / `get_match_list` / `launch_lol` / `set_borderless_mode` / `check_borderless_mode` | 宿主注册入口 | 区域、监听、启动与无边框模式兼容入口 |
 | `startup_milestone` | 启动探针 | 记录宿主就绪、主脚本、资料与首屏列表耗时并唤醒后台 |
 | `database_status` / `reconnect_database` | `databaseCache.ts`、`setting.vue` | 数据库健康探测与安全重连 |
 | `database_summary` / `get_cached_player_summary` | `databaseCache.ts` | 全局与单人缓存汇总 |
 | `cache_match_history` / `get_cached_match_history` / `get_cached_team_match_history` | `databaseCache.ts` | 单人/团队战绩读写（防降级 upsert） |
+| `get_cached_roster_history` | `shared/services/db/history.ts` | 一次读取阵容中各玩家的分页历史和双方共享证据 |
 | `get_history_analysis_snapshot` | `databaseCache.ts` | 生成单人历史分析快照 |
 | `cache_summoners` / `get_cached_summoner_by_puuid` / `get_cached_summoner_by_id` / `get_cached_summoner_fallback` / `search_cached_summoners` | `databaseCache.ts` | 召唤师档案缓存与搜索 |
 | `cache_game_detail` / `get_cached_game_detail` | `databaseCache.ts` | 单局详情缓存 |
@@ -32,6 +33,8 @@
 
 | 事件 | 发送方 | 消费方 | 说明 |
 | --- | --- | --- | --- |
+| `history_changed` | Rust 数据库命令 | 各业务窗口 | `{ revision, players, detail }`，按参与者数组和可选详情 ID 失效。重连成功时 `players=null`，清空缓存。乱序事件仍要逐条处理 |
+| `session_changed` | Rust 数据库命令 | 各业务窗口 | 按数字对局 ID 清除会话缓存 |
 | `lcu_connection_changed` | Rust 连接管理器 | 各业务窗口 | 含 `phase`、`generation`、`updatedAt`、`region` |
 | `lcu_account_changed` | Rust 连接管理器 | 主窗口 / 后台 | 登录账号变化时刷新身份与 SGP 凭证 |
 | `client_status` | Rust 监听任务 | `background` | 推送 gameflow 阶段变化 |
@@ -48,6 +51,6 @@
 
 ## 4. 回归测试基线
 
-- `pnpm test`：69 项 Node 单元测试通过。
-- `cargo test --manifest-path src-tauri/Cargo.toml`：12 项默认 Rust 单元测试通过（2 项需外部环境的测试默认 ignored）。
+- `pnpm test`：87 项 Node 单元测试通过。
+- `cargo test --manifest-path src-tauri/Cargo.toml`：12 项默认 Rust 单元测试通过（另有 4 项默认跳过，隔离环境下共通过 16 项）。
 - `pnpm exec vue-tsc --noEmit` & `pnpm run build`：零错误通过。
