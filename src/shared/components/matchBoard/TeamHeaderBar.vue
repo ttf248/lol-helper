@@ -21,12 +21,12 @@ defineProps<{
       <strong class="team-header-title">{{ title }}</strong>
       <div v-if="totalGames !== undefined" class="team-header-stats">
         <span class="stat-pill">
-          <span class="stat-label">胜率</span>
+          <span class="stat-label" title="所有人胜场合计除以战绩人次，同一局可能计入多名玩家">加权胜率</span>
           <strong class="stat-value">{{ formatRate(winRate) }}</strong>
         </span>
         <span class="stat-pill">
           <span class="stat-label">样本</span>
-          <strong class="stat-value">{{ totalGames }}场</strong>
+          <strong class="stat-value">{{ totalGames }} 人次</strong>
         </span>
       </div>
       <n-tag v-if="statusText" size="tiny" :bordered="false" :type="statusType || 'default'">

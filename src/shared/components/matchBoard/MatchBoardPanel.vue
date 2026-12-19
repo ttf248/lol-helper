@@ -77,7 +77,15 @@ withDefaults(
   grid-template-columns: 1fr;
 }
 
-@media (max-width: 960px) {
+.match-board--scouting .board-team-col {
+  display: grid;
+  grid-auto-rows: minmax(60px, 1fr);
+  gap: clamp(5px, 1vh, 12px);
+}
+.match-board--scouting .board-row-body { grid-template-rows: minmax(min-content, 1fr); }
+@media (max-width: 899px) {
+  .match-board--scouting { overflow-y: auto; }
+  .match-board--scouting .board-row-body { flex: none; overflow: visible; }
   .board-row-headers,
   .board-row-party,
   .board-row-body {

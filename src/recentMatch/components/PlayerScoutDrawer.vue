@@ -36,6 +36,12 @@ const emit = defineEmits<{
   openProfile: [player: RecentSumInfo];
 }>();
 
+const championComparison = (player: RecentSumInfo) => {
+  const a = player.recentAnalysis, champ = a?.currentChampion;
+  if (!champ || champ.games < 5 || a?.winRate == null || champ.winRate == null) return "当前英雄样本不足 5 场";
+  const gap = champ.winRate - a.winRate;
+  return "当前英雄比个人整体" + (gap >= 0 ? "高 " : "低 ") + Math.abs(gap).toFixed(1) + " 个百分点";
+};
 const getChampionName = (championId: number) => championNameShared(championId);
 const positionLabel = (position: string) =>
   position === "UNKNOWN" ? "未知位置" : positionLabelShared(position);
@@ -124,6 +130,21 @@ const historySourceLabel = (source: string) => sharedHistorySourceLabel(source);
                 {{ partyGroupKindLabel(partyGroup.group) }}
               </n-tag>
             </div>
+            <div class="evidence-grid">
+              <span>最近窗口 {{ partyGroup.group.recentWindowGames ?? "未核验" }}</span>
+              <span>历史同队 {{ partyGroup.group.historicalGames ?? partyGroup.group.games }} 场</span>
+              <span>共同胜率 {{ formatRate(partyGroup.group.winRate) }}</span>
+              <span>阵容完整 {{ partyGroup.group.evidenceCoverage.complete }}%</span>
+              <span>强身份覆盖 {{ partyGroup.group.evidenceCoverage.identity }}%</span>
+              <span>稳定度 {{ partyGroup.group.stabilityScore }}/100</span>
+            </div>
+            <div class="evidence-timeline" aria-label="最近共同对局">
+              <button v-for="item in partyGroup.group.evidence.filter(e => !e.isCurrentMatch).slice(0, 8)"
+                :key="item.gameId" :title="new Date(item.gameCreation).toLocaleString()"
+                @click="emit('showDetail', item.gameId, player.summonerId, isFri, 0, player.puuid)">
+                {{ new Date(item.gameCreation).toLocaleDateString('zh-CN', {month:'numeric', day:'numeric'}) }}
+              </button>
+            </div>
             <div class="party-info-members">
               同组成员：{{ partyGroupTeammates(partyGroup.group, player.puuid) }}
             </div>
@@ -136,6 +157,7 @@ const historySourceLabel = (source: string) => sharedHistorySourceLabel(source);
 
           <section class="drawer-section">
             <div class="section-title">英雄胜率</div>
+            <div class="muted-text">{{ championComparison(player) }}</div>
             <div class="two-col-list">
               <div
                 v-for="champion in player.recentAnalysis.champions"
@@ -183,6 +205,14 @@ const historySourceLabel = (source: string) => sharedHistorySourceLabel(source);
             </section>
           </div>
 
+          <section v-if="player.recentAnalysis.teammateSynergy?.length" class="drawer-section">
+            <div class="section-title">常见队友 · 至少同队两场</div>
+            <div v-for="item in player.recentAnalysis.teammateSynergy" :key="item.teammate.puuid" class="stat-list-row">
+              <span class="truncate">{{ item.teammate.summonerName }}</span>
+              <span>{{ item.games }} 场 · {{ item.wins }} 胜 · {{ formatRate(item.winRate) }}</span>
+            </div>
+          </section>
+          <div v-if="player.recentAnalysis.partyCoverage" class="muted-text">{{ player.recentAnalysis.partyCoverage.message }}</div>
           <section v-if="player.recentAnalysis.moderation.reportCount" class="drawer-section">
             <div class="section-title">黑名单 / 举报记录</div>
             <div class="muted-text">
@@ -389,4 +419,7 @@ const historySourceLabel = (source: string) => sharedHistorySourceLabel(source);
   text-align: center;
   padding: 24px 0;
 }
+.evidence-grid { display: grid; grid-template-columns: repeat(3,1fr); gap: 6px; margin-block: 8px; }
+.evidence-timeline { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.evidence-timeline button { color: var(--color-ally); padding: 2px 6px; background: var(--surface-card); border-radius: 4px; }
 </style>

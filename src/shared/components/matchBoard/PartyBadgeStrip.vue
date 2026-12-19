@@ -67,6 +67,8 @@ const keyOf = (group: PartyGroupAnalysis) =>
   flex-direction: column;
   gap: 4px;
   min-height: 30px;
+  max-height: 90px;
+  overflow-y: auto;
   padding: 6px 9px;
   border-radius: var(--radius-sm);
   border: 1px solid color-mix(in srgb, var(--color-party) 22%, transparent);
@@ -119,4 +121,6 @@ const keyOf = (group: PartyGroupAnalysis) =>
 .party-member-btn:hover {
   border-color: var(--color-party);
 }
+.party-member-btn { max-width: 105px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 1180px) { .party-strip-members { display: none; } }
 </style>

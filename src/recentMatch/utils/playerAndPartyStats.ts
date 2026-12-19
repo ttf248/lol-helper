@@ -969,6 +969,7 @@ export const buildTeammateSynergy = (
   player: RecentSumInfo,
   snapshot: PlayerHistorySnapshot,
   moderationMap: Map<string, PlayerModerationInfo>,
+  minimumGames = 1,
 ): TeammateSynergyStats[] => {
   const teammateGames = new Map<
     string,
@@ -999,6 +1000,7 @@ export const buildTeammateSynergy = (
   }
 
   return Array.from(teammateGames.values())
+    .filter(({ games }) => games.length >= minimumGames)
     .map(({ player: teammate, games }) => {
       const ownParticipants = games
         .map((game) => findPlayerParticipant(game, player))
@@ -1044,12 +1046,12 @@ export const buildPlayerAnalysis = (
   const champions = buildChampionStats(games, player);
   // 缓存驱动；不再按窗口裁剪，confidence 反映「样本量与完整度」。
   const sampleScore = Math.min(actualGames / HISTORY_CACHE_PAGE_SIZE, 1) * 80;
-  const confidenceScore =
-    sampleScore + (snapshot.complete ? 20 : 0);
+  const fullRoster = hasParticipantRoster(games);
+  const confidenceScore = sampleScore + (fullRoster ? 20 : 0);
   const confidenceReasons = [
     `已使用本地缓存全部 ${actualGames} 场`,
-    snapshot.complete
-      ? "本地缓存包含完整参与者"
+    fullRoster
+      ? "已加载对局均有完整阵容"
       : "部分对局仅含单人摘要，关系分析不完整",
     "统计基于完整 participant 身份关联",
   ];

@@ -17,7 +17,7 @@ import { logger } from "@/utils/logger";
 import QueryMatch from "@/recentMatch/utils/queryMatch";
 // 对局详情抽屉组件链路上挂着 matchDetails / matchDrawer / matchDetailsFighter
 // / matchConHeader + 30KB 的 matchDetails.ts。仅在用户打开抽屉时按需拉取，
-// 对局内面板首屏只需要渲染 dashboard + recentMatchList。
+// 对局内面板首屏只需要渲染 dashboard + TeamScoutingBoard。
 const MatchContent = defineAsyncComponent(
     () => import("@/queryMatch/common/matchContent.vue"),
 );
@@ -25,7 +25,7 @@ import MatchDetails from "@/queryMatch/utils/matchDetails";
 import type { ParticipantsInfo } from "@/shared/types/match";
 import { NDrawer, NResult, NSkeleton, NButton, NSpin } from "naive-ui";
 import { replayRoster, resolvePanelRoster } from "./utils/panel";
-import { computeTeamSummary } from "@/shared/domain/teamMetrics";
+import { recentTeamSummary } from "@/shared/domain/teamMetrics";
 import { readLocalSumInfo } from "@/utils/localSumInfo";
 import { assetUrl } from "@/utils/assetUrl";
 import { modeForQueue } from "./utils/matchMode";
@@ -64,8 +64,8 @@ const friendList: Ref<RecentSumInfo[]> = ref([]);
 const enemyList: Ref<RecentSumInfo[]> = ref([]);
 const queueId: Ref<number> = ref(0);
 const winCount = computed(() => ({
-    friend: computeTeamSummary(friendList.value),
-    enemy: computeTeamSummary(enemyList.value),
+    friend: recentTeamSummary(friendList.value),
+    enemy: recentTeamSummary(enemyList.value),
 }));
 const recentAnalysisLoading = ref(false);
 const isNetworkModal = ref(false);
@@ -178,13 +178,9 @@ const commitHistoryResult = (
 
     // 胜场和总场次始终从去重后的最终列表重算，不能信任不同数据源
     // 合并前的数量，否则边界重复会污染顶部的队伍胜率。
-    summoner.matchList = matchList;
-    summoner.historyStatus = result[2];
-    if (oldIndex >= 0) {
-        targetList[oldIndex] = summoner;
-    } else {
-        targetList.push(summoner);
-    }
+    const updated = { ...summoner, matchList, historyStatus: result[2] };
+    if (oldIndex >= 0) targetList[oldIndex] = updated;
+    else targetList.push(updated);
     targetList.sort((left, right) => left.teamParticipantId - right.teamParticipantId);
     onComplete?.();
 };

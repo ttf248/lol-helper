@@ -197,3 +197,22 @@ export function selectTeamHighlights<T extends MinimalPlayerInput>(players: read
     risk: last.score <= Math.min(0.45, mean - 0.05) && last.rate <= rawMean - 0.05 ? last.player : null,
   };
 }
+
+export function formStats(matches: readonly {isWin: boolean; kills: number; deaths: number; assists: number}[]) {
+  const recent = matches.slice(0, 20);
+  let kills = 0, deaths = 0, assists = 0, streak = 0;
+  recent.forEach((match, i) => {
+    kills += match.kills;
+    deaths += match.deaths;
+    assists += match.assists;
+    if (i === streak && match.isWin === recent[0].isWin) streak++;
+  });
+  return {
+    kda: recent.length ? ((kills + assists) / Math.max(1, deaths)).toFixed(1) : "—",
+    streak: streak > 1 ? String(streak) + (recent[0].isWin ? "连胜" : "连败") : "",
+  };
+}
+
+export function recentTeamSummary(players: readonly MinimalPlayerInput[]) {
+  return computeTeamSummary(players.map(({ matchList }) => ({ matchList })));
+}

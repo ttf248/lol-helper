@@ -66,3 +66,10 @@ test('highlights require an absolute signal, team separation and enough games', 
   const best=p(18),risk=p(2);
   assert.deepEqual(pick([p(3,3),best,risk]),{best,risk});
 });
+
+test('recent form uses newest streak, excludes game 21 and guards zero deaths', () => {
+  const {formStats, recentTeamSummary} = createLoader()('src/shared/domain/teamMetrics.ts');
+  const matches = Array.from({length:21},(_,i)=>({gameId:i,isWin:i<3,kills:1,deaths:0,assists:1}));
+  assert.deepEqual(formStats(matches), {kda:'40.0',streak:'3连胜'});
+  assert.equal(recentTeamSummary([{matchList:matches}]).totalGames,20);
+});

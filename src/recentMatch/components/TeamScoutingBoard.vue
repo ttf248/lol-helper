@@ -2,8 +2,7 @@
 import { computed, ref } from "vue";
 import { emitTo } from "@tauri-apps/api/event";
 import { Window } from "@tauri-apps/api/window";
-import { NAvatar, NButton, NPopover } from "naive-ui";
-import { assetPlaceholder } from "@/utils/assetUrl";
+import { NButton } from "naive-ui";
 import { queueProfile } from "@/utils/profileNavigation";
 import { fourPlusOne } from "../utils/panel";
 import MatchBoardPanel from "@/shared/components/matchBoard/MatchBoardPanel.vue";
@@ -12,7 +11,7 @@ import PartyBadgeStrip from "@/shared/components/matchBoard/PartyBadgeStrip.vue"
 import TeamPlayerRow from "@/shared/components/matchBoard/TeamPlayerRow.vue";
 import PlayerScoutDrawer from "./PlayerScoutDrawer.vue";
 import {
-  computeTeamSummary, selectTeamHighlights,
+  computeTeamSummary, selectTeamHighlights, formStats,
   resolveVisiblePlayerChips,
 } from "@/shared/domain/teamMetrics";
 import {
@@ -113,6 +112,11 @@ function deriveTeamData(sumList: RecentSumInfo[], isFri: boolean) {
 const allyData = computed(() => deriveTeamData(props.allyList, true));
 const enemyData = computed(() => deriveTeamData(props.enemyList, false));
 
+const sides = computed(() => [
+  { slot: "ally-body", name: "ally", ally: true, players: props.allyList, data: allyData.value },
+  { slot: "enemy-body", name: "enemy", ally: false, players: props.enemyList, data: enemyData.value },
+] as const);
+
 const selectedPlayer = computed(() => {
   if (!selected.value) return null;
   const list = selected.value.isFri ? props.allyList : props.enemyList;
@@ -140,7 +144,7 @@ const chipsFor = (player: RecentSumInfo, isFri: boolean) => {
     party
       ? {
           groupKey: party.key,
-          title: party.title,
+          title: ["①","②","③","④","⑤","⑥"][party.ordinal - 1] ?? String(party.ordinal),
           detail: `${party.title} · ${partyGroupTeammates(party.group, player.puuid)}`,
         }
       : null,
@@ -153,7 +157,7 @@ const chipsFor = (player: RecentSumInfo, isFri: boolean) => {
 };
 
 const heroSummary = (champ: ChampionRecentStats) =>
-  `当前英雄 ${champ.games}场 · ${formatRate(champ.winRate)}`;
+  `${champ.games}场 · ${formatRate(champ.winRate)}`;
 
 async function openProfile(player: RecentSumInfo) {
   const target = queueProfile({
@@ -219,12 +223,13 @@ async function openProfile(player: RecentSumInfo) {
       />
     </template>
 
-    <template #ally-body>
+    <template v-for="side in sides" :key="side.slot" #[side.slot]>
       <TeamPlayerRow
-        v-for="player in allyList"
+        v-for="player in side.players"
         :key="player.puuid"
         class="team-player"
-        side="ally"
+        @click="openAnalysis(player.puuid, side.ally)"
+        :side="side.name"
         :avatar-url="player.championUrl"
         :name="player.summonerName"
         :subtitle="
@@ -232,12 +237,12 @@ async function openProfile(player: RecentSumInfo) {
             ? `${championNameShared(player.champId)} · ${heroSummary(player.recentAnalysis.currentChampion)}`
             : championNameShared(player.champId)
         "
-        :party-color="allyData.partyByPuuid.get(player.puuid)?.color"
-        @avatar-click="emits('showDetail', 0, 0, true, player.champId)"
+        :party-color="side.data.partyByPuuid.get(player.puuid)?.color"
+        @avatar-click="emits('showDetail', 0, 0, side.ally, player.champId)"
       >
         <template #badges>
           <span
-            v-for="chip in chipsFor(player, true).slice(0, 2)"
+            v-for="chip in chipsFor(player, side.ally).slice(0, 2)"
             :key="chip.key"
             class="signal-chip"
             :class="`signal-chip--${chip.tone}`"
@@ -255,25 +260,29 @@ async function openProfile(player: RecentSumInfo) {
             >
               {{ formatRate(player.recentAnalysis.winRate) }}
             </strong>
-            <span class="scout-sub">
-              {{ player.recentAnalysis.wins }}/{{ player.recentAnalysis.actualGames }} · {{ confidenceLabel(player.recentAnalysis.confidence) }}
+            <span class="scout-sub" :title="confidenceLabel(player.recentAnalysis.confidence)">
+              {{ player.recentAnalysis.wins }}/{{ player.recentAnalysis.actualGames }} 胜
             </span>
           </div>
           <div v-else class="scout-empty">
             {{ loadingState.stage === "history" || analysisLoading ? "分析中…" : "暂无样本" }}
           </div>
 
-          <div v-if="player.matchList.length" class="mini-history">
+          <div v-if="player.matchList.length" class="form" title="最近最多20场总击杀与助攻之和除以总死亡数，零死亡按1计算">
+            <span>KDA {{ formStats(player.matchList).kda }}</span>
+            <span>{{ formStats(player.matchList).streak }}</span>
+          </div>
+          <div v-if="player.matchList.length" class="mini-history" aria-label="最近战绩，从新到旧">
             <button
-              v-for="match in player.matchList.slice(0, 5)"
+              v-for="match in player.matchList.slice(0, 10)"
               :key="match.gameId"
               type="button"
               class="mini-match"
               :class="match.isWin ? 'mini-match--win' : 'mini-match--loss'"
               :title="`${match.isWin ? '胜' : '负'} ${match.kills}-${match.deaths}-${match.assists}`"
-              @click.stop="emits('showDetail', match.gameId, player.summonerId, true, 0, player.puuid)"
+              @click.stop="emits('showDetail', match.gameId, player.summonerId, side.ally, 0, player.puuid)"
             >
-              <n-avatar :size="20" :src="match.champImg" :fallback-src="assetPlaceholder" />
+              {{ match.isWin ? "胜" : "负" }}
             </button>
           </div>
         </template>
@@ -283,91 +292,14 @@ async function openProfile(player: RecentSumInfo) {
             size="tiny"
             secondary
             class="player-expand-button"
-            @click="openAnalysis(player.puuid, true)"
+            @click.stop="openAnalysis(player.puuid, side.ally)"
           >
-            {{ selected?.puuid === player.puuid && selected.isFri ? "收起" : `展开${player.matchList.length > 5 ? `(${player.matchList.length})` : ""}` }}
+            {{ selected?.puuid === player.puuid && selected.isFri === side.ally ? "收起" : `展开${player.matchList.length > 5 ? `(${player.matchList.length})` : ""}` }}
           </n-button>
         </template>
       </TeamPlayerRow>
     </template>
 
-    <template #enemy-body>
-      <TeamPlayerRow
-        v-for="player in enemyList"
-        :key="player.puuid"
-        class="team-player"
-        side="enemy"
-        :avatar-url="player.championUrl"
-        :name="player.summonerName"
-        :subtitle="
-          player.recentAnalysis?.currentChampion
-            ? `${championNameShared(player.champId)} · ${heroSummary(player.recentAnalysis.currentChampion)}`
-            : championNameShared(player.champId)
-        "
-        :party-color="enemyData.partyByPuuid.get(player.puuid)?.color"
-        @avatar-click="emits('showDetail', 0, 0, false, player.champId)"
-      >
-        <template #badges>
-          <span
-            v-for="chip in chipsFor(player, false).slice(0, 2)"
-            :key="chip.key"
-            class="signal-chip"
-            :class="`signal-chip--${chip.tone}`"
-            :title="chip.detail"
-          >
-            {{ chip.label }}
-          </span>
-          <n-popover v-if="chipsFor(player, false).length > 2" trigger="hover">
-            <template #trigger>
-              <span class="signal-chip signal-chip--info">+{{ chipsFor(player, false).length - 2 }}</span>
-            </template>
-            <div v-for="chip in chipsFor(player, false).slice(2)" :key="chip.key">{{ chip.detail }}</div>
-          </n-popover>
-        </template>
-
-        <template #metrics>
-          <div v-if="player.recentAnalysis && player.recentAnalysis.actualGames > 0" class="scout-kpi">
-            <strong
-              class="scout-rate"
-              :class="(player.recentAnalysis.winRate ?? 0) >= 50 ? 'rate-win' : 'rate-loss'"
-            >
-              {{ formatRate(player.recentAnalysis.winRate) }}
-            </strong>
-            <span class="scout-sub">
-              {{ player.recentAnalysis.wins }}/{{ player.recentAnalysis.actualGames }} · {{ confidenceLabel(player.recentAnalysis.confidence) }}
-            </span>
-          </div>
-          <div v-else class="scout-empty">
-            {{ loadingState.stage === "history" || analysisLoading ? "分析中…" : "暂无样本" }}
-          </div>
-
-          <div v-if="player.matchList.length" class="mini-history">
-            <button
-              v-for="match in player.matchList.slice(0, 5)"
-              :key="match.gameId"
-              type="button"
-              class="mini-match"
-              :class="match.isWin ? 'mini-match--win' : 'mini-match--loss'"
-              :title="`${match.isWin ? '胜' : '负'} ${match.kills}-${match.deaths}-${match.assists}`"
-              @click.stop="emits('showDetail', match.gameId, player.summonerId, false, 0, player.puuid)"
-            >
-              <n-avatar :size="20" :src="match.champImg" :fallback-src="assetPlaceholder" />
-            </button>
-          </div>
-        </template>
-
-        <template #trailing>
-          <n-button
-            size="tiny"
-            secondary
-            class="player-expand-button"
-            @click="openAnalysis(player.puuid, false)"
-          >
-            {{ selected?.puuid === player.puuid && !selected.isFri ? "收起" : `展开${player.matchList.length > 5 ? `(${player.matchList.length})` : ""}` }}
-          </n-button>
-        </template>
-      </TeamPlayerRow>
-    </template>
   </MatchBoardPanel>
 
   <PlayerScoutDrawer
@@ -453,27 +385,31 @@ async function openProfile(player: RecentSumInfo) {
   gap: 3px;
 }
 
+.team-player { cursor: pointer; }
+.team-player :deep(.row-metrics) { flex-shrink: 0; }
+.form { display: grid; width: 64px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.form span + span { color: var(--text-muted); }
+.mini-history { display: grid; grid-template-columns: repeat(5, 19px); width: 107px; }
 .mini-match {
-  padding: 1px;
-  border: 1.5px solid var(--color-win);
-  border-radius: var(--radius-xs);
-  background: transparent;
-  cursor: pointer;
-  line-height: 0;
+  width: 19px; height: 19px; border: 0; padding: 0; cursor: pointer;
+  border-radius: 4px; background: var(--color-win-soft);
+  color: var(--color-win); font-size: 11px; font-weight: 600;
 }
-
-.mini-match--loss {
-  border-color: var(--color-loss);
+.mini-match--loss { background: var(--color-loss-soft); color: var(--color-loss); }
+.mini-match:hover { outline: 1px solid currentColor; }
+@media (min-height: 740px) and (min-width: 1180px) {
+  .team-player :deep(.row-name), .scout-rate { font-size: 16px; }
+  .team-player :deep(.row-subtitle), .scout-sub { font-size: 13px; }
+  .team-player :deep(.row-identity) { gap: 6px; }
 }
-
-.mini-match :deep(.n-avatar) {
-  display: block;
-  border-radius: 3px;
+@media (min-width: 1400px) {
+  .mini-history { grid-template-columns: repeat(10, 19px); width: 217px; }
 }
-
-@media (max-width: 1180px) {
-  .mini-history {
-    display: none;
-  }
+@media (min-width: 900px) and (max-width: 1179px) {
+  .form { display: none; }
+  .mini-history { grid-template-columns: repeat(5, 16px); width: 92px; }
+  .mini-match { width: 16px; height: 17px; font-size: 10px; }
+  .scout-kpi { min-width: 64px; }
 }
+@media (max-width: 560px) { .mini-history, .form { display: none; } }
 </style>

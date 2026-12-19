@@ -99,6 +99,8 @@ test('panel falls back to the invoking screen if monitor discovery fails and can
   panel.created[0].listeners['tauri://error']();
   failed = false;
   await panel.open();
-  assert.equal(panel.created[1].options.width, 1120);
-  assert.equal(panel.created[1].options.height, 660);
+  assert.equal(panel.created[1].options.width, 1000);
+  assert.equal(panel.created[1].options.height, 600);
+  assert.ok(panel.created[1].options.minWidth <= 1024);
+  assert.ok(panel.created[1].options.minHeight <= 640);
 });

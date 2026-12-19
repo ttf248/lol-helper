@@ -123,8 +123,8 @@ const hoverSummary = (match: any) => {
 
 <style scoped>
 .match-history-list {
-  flex: 0 0 236px;
-  width: 236px;
+  flex: 0 0 clamp(210px, 19vw, 280px);
+  width: clamp(210px, 19vw, 280px);
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;

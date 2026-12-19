@@ -116,13 +116,13 @@ with sync_playwright() as pw:
             flush=True,
         )
         print("main: offline profile, Lv 1008, cache detail loaded", flush=True)
-        for w in (1080, 1220, 1920):
-            page.set_viewport_size({"width": w, "height": 780})
+        for w,h in [(960,560),(1024,600),(1080,680),(1220,780),(1366,768),(1920,1080)]:
+            page.set_viewport_size({"width": w, "height": h})
             page.wait_for_timeout(150)
             assert page.evaluate(
                 "document.documentElement.scrollWidth <= innerWidth+1"
             ), ("overflow", w)
-        print("main: document width at 1080/1220/1920 verified", flush=True)
+        print("main: document width verified from 960 to 1920", flush=True)
         page.get_by_role("button", name="打开设置").click()
         page.locator("input[type=radio][value=dark]").click()
         assert page.evaluate("document.documentElement.classList.contains('dark')")
@@ -179,12 +179,31 @@ with sync_playwright() as pw:
         solo.close()
         replay = context.new_page()
         replay.on("pageerror", lambda e: errors.append(str(e)))
+        replay.add_init_script("""
+            window.__workerResults = 0;
+            window.Worker = class extends Worker {
+                constructor(...args) {
+                    super(...args);
+                    this.addEventListener('message', () => window.__workerResults++);
+                }
+            };
+        """)
         replay.goto(base + "/" + replay_url)
         replay.locator(".team-player").first.wait_for(timeout=15000)
         assert replay.locator(".team-player").count() == 10
-        for w in (1120, 1440):
-            replay.set_viewport_size({"width": w, "height": 820})
+        replay.wait_for_function("window.__workerResults > 0")
+        assert "100.0%" in replay.locator(".comparison .ally").inner_text()
+        assert "0.0%" in replay.locator(".comparison .enemy").inner_text()
+        assert replay.locator(".mini-match").count() == 100
+        assert replay.locator(".header-pill--risk,.header-pill--good").count() == 0
+        for w,h in [(900,540),(1024,600),(1120,660),(1280,720),(1366,768),(1440,820)]:
+            replay.set_viewport_size({"width": w, "height": h})
             replay.wait_for_timeout(150)
+            if os.getenv("FRANK_UI_SCREENSHOTS"):
+                replay.screenshot(path=str(Path(os.environ["FRANK_UI_SCREENSHOTS"]) / f"frank-{w}.png"))
+            assert replay.locator(".team-player").evaluate_all(
+                "rows=>rows.every(r=>r.scrollWidth<=r.clientWidth+1)"
+            ), ("card overflow", w)
             assert replay.evaluate(
                 "document.documentElement.scrollWidth <= innerWidth+1"
             )

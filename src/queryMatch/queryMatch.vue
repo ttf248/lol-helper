@@ -266,7 +266,7 @@ const clearBlackMatch = () => {
                         type="line"
                         size="small"
                     >
-                        <n-tab-pane name="matches" tab="对局详情">
+                        <n-tab-pane display-directive="show:lazy" name="matches" tab="对局详情">
                             <match-err
                                 v-if="matchStore.matchList === null"
                                 :message="matchStore.matchError || undefined"
@@ -296,7 +296,7 @@ const clearBlackMatch = () => {
                                 </n-result>
                             </div>
                         </n-tab-pane>
-                        <n-tab-pane name="analytics" tab="历史分析">
+                        <n-tab-pane display-directive="show:lazy" name="analytics" tab="历史分析">
                             <history-analytics-panel
                                 v-if="analysisPlayer"
                                 :key="analysisPlayer.puuid"

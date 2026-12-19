@@ -56,6 +56,20 @@ pub async fn run() {
         })
         .setup(|app| {
             startup::startup_milestone("host-ready");
+            if let Some(window) = app.get_webview_window("mainWindow") {
+                if let Ok(Some(monitor)) = window.current_monitor() {
+                    let area = monitor.work_area().size.to_logical::<f64>(monitor.scale_factor());
+                    if area.width < 1220.0 || area.height < 780.0 {
+                        let _ = window.set_min_size(Some(tauri::LogicalSize::new(
+                            area.width.min(960.0), area.height.min(560.0),
+                        )));
+                        let _ = window.set_size(tauri::LogicalSize::new(
+                            area.width.min(1220.0), area.height.min(780.0),
+                        ));
+                        let _ = window.center();
+                    }
+                }
+            }
             tauri::async_runtime::spawn(startup::start_background_after_render(
                 app.handle().clone(),
             ));

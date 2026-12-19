@@ -51,8 +51,9 @@ body {
 }
 
 .query-profile {
-    flex: 0 0 260px;
-    width: 260px;
+    flex: 0 0 clamp(212px, 21vw, 270px);
+    width: clamp(212px, 21vw, 270px);
+    overflow-y: auto;
     min-height: 0;
 }
 

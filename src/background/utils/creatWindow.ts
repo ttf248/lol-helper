@@ -3,7 +3,7 @@ import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { window } from "@tauri-apps/api";
 import { emitTo } from "@tauri-apps/api/event";
 
-const MAIN_WINDOW_SIZE = { width: 1220, height: 780, minWidth: 1080, minHeight: 680 };
+const MAIN_WINDOW_SIZE = { width: 1220, height: 780, minWidth: 960, minHeight: 560 };
 // 对局内面板需要同时容纳双方各 5 名玩家；固定窗口过窄时，
 // 玩家卡片会被压缩，历史战绩也无法保持同一条基线。
 async function recentMatchWindowSize() {
@@ -17,10 +17,10 @@ async function recentMatchWindowSize() {
 	const width = hasWorkArea ? Math.floor(size.width / monitor.scaleFactor) : screen.availWidth;
 	const height = hasWorkArea ? Math.floor(size.height / monitor.scaleFactor) : screen.availHeight;
 	return {
-		width: Math.max(1120, Math.min(1440, width - 48)),
-		height: Math.max(660, Math.min(820, height - 64)),
-		minWidth: 1120,
-		minHeight: 660,
+		width: Math.min(width, Math.max(1000, Math.min(1440, width - 48))),
+		height: Math.min(height, Math.max(600, Math.min(820, height - 64))),
+		minWidth: Math.min(900, width),
+		minHeight: Math.min(540, height),
 	};
 }
 
@@ -30,6 +30,10 @@ export class MainWindow {
 			title: "本地试验台 - 我的战绩",
 			url: "src/main/index.html",
 			...MAIN_WINDOW_SIZE,
+            width: Math.min(MAIN_WINDOW_SIZE.width, screen.availWidth),
+            height: Math.min(MAIN_WINDOW_SIZE.height, screen.availHeight),
+            minWidth: Math.min(MAIN_WINDOW_SIZE.minWidth, screen.availWidth),
+            minHeight: Math.min(MAIN_WINDOW_SIZE.minHeight, screen.availHeight),
 			visible: false,
 			resizable: true,
 			decorations: false,

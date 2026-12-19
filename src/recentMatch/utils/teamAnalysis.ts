@@ -2,7 +2,7 @@ import { PartyMember, PlayerModerationInfo, PlayerRecentAnalysis, RecentNetworkA
 import { PARTY_RECENT_MATCH_COUNT, emptyModeration, type NormalizedHistoryGame, type PlayerHistorySnapshot } from "./analysisHistory";
 import { buildHistoryEvidence, preferCompleteGame } from "@/recentMatch/utils/historyEvidence";
 import { findPlayerParticipant } from "@/recentMatch/utils/participantLookup";
-import { applyPartyGroupOverlay, buildCurrentMatchGame, buildCurrentTeamPartyGroups, buildOpponentStats, buildPartyGroupsStructure, buildPlayerAnalysis, isCurrentMatchGame } from "./playerAndPartyStats";
+import { applyPartyGroupOverlay, buildCurrentMatchGame, buildCurrentTeamPartyGroups, buildOpponentStats, buildPartyGroupsStructure, buildPlayerAnalysis, buildTeammateSynergy, isCurrentMatchGame } from "./playerAndPartyStats";
 import { historyGameQuality } from "@/recentMatch/utils/historyData";
 
 export const buildNetworkAnalysis = (
@@ -117,6 +117,7 @@ export const overlayModeration = (
         reportedMembers: members.filter(m => (m.moderation?.reportCount || 0) > 0),
       };
     }),
+    teammateSynergy: analysis.teammateSynergy?.map(item => ({ ...item, teammate: member(item.teammate) })),
     opponents: analysis.opponents.map(opponent => ({ ...opponent, opponent: member(opponent.opponent) })),
   };
 };
@@ -178,6 +179,7 @@ export const applyTeamAnalysis = (
         moderationMap.get(player.puuid) || emptyModeration(),
       );
       player.recentAnalysis.partyCoverage = partyCoverage;
+      player.recentAnalysis.teammateSynergy = buildTeammateSynergy(player, snapshot, moderationMap, 2).slice(0, 5);
       analyses.set(player.puuid, player.recentAnalysis);
     }
   }

@@ -39,10 +39,10 @@ const config: ConfigSettingTypes = reactive(
 const isModalOpen = ref(false);
 const comparison = computed(() => {
     const {friend, enemy} = winCount;
-    if (friend.weightedWinRate === null || enemy.weightedWinRate === null) return {width: 50, label: "样本不足"};
-    const total = friend.weightedWinRate + enemy.weightedWinRate;
-    return { width: total ? friend.weightedWinRate / total * 100 : 50,
-        label: friend.weightedWinRate === enemy.weightedWinRate ? "双方胜率持平" : friend.weightedWinRate > enemy.weightedWinRate ? "友方近期胜率较高" : "敌方近期胜率较高" };
+    if (friend.equalWeightWinRate === null || enemy.equalWeightWinRate === null) return {width: 50, label: "样本不足"};
+    const total = friend.equalWeightWinRate + enemy.equalWeightWinRate;
+    return { width: total ? friend.equalWeightWinRate / total * 100 : 50,
+        label: friend.equalWeightWinRate === enemy.equalWeightWinRate ? "双方胜率持平" : friend.equalWeightWinRate > enemy.equalWeightWinRate ? "友方近期胜率较高" : "敌方近期胜率较高" };
 });
 
 const loadingPercent = computed(() => {
@@ -117,8 +117,11 @@ const changeConfig = () => {
 			<div class="team-win-summary">
                 <n-tag size="small">{{ replayGameId ? `离线复盘视角 · 对局 #${replayGameId}` : queryGameType(queueId) }}</n-tag>
                 <div class="comparison" :title="comparison.label" :aria-label="comparison.label">
-                    <div><span class="ally">友方 {{ winCount.friend.weightedWinRate !== null ? winCount.friend.weightedWinRate.toFixed(1) : "—" }}% ({{winCount.friend.totalWins}}/{{winCount.friend.totalGames}})</span>
-                    <span class="enemy">敌方 {{ winCount.enemy.weightedWinRate !== null ? winCount.enemy.weightedWinRate.toFixed(1) : "—" }}% ({{winCount.enemy.totalWins}}/{{winCount.enemy.totalGames}})</span></div>
+                    <div title="各玩家最近最多20场，按玩家等权平均">
+                        近20场均胜率
+                        <span class="ally">友 {{ winCount.friend.equalWeightWinRate?.toFixed(1) ?? "—" }}%</span>
+                        <span class="enemy">敌 {{ winCount.enemy.equalWeightWinRate?.toFixed(1) ?? "—" }}%</span>
+                    </div>
                     <div class="rate-bar"><i :style="{width: comparison.width + '%'}" /></div>
                 </div>
 				<n-tag
@@ -346,4 +349,11 @@ const changeConfig = () => {
 	}
 }
 .game-dashboard { height:48px; } .comparison { font-size:12px; } .comparison span { margin:0 5px; } .ally { color:var(--color-ally); } .enemy { color:var(--color-enemy); } .rate-bar { height:4px; background:var(--color-enemy); } .rate-bar i { display:block; height:100%; background:var(--color-ally); }
+@media (max-width: 1060px) {
+  .comparison { display: none; }
+  .team-win-summary { flex: 1; min-width: 0; overflow: hidden; }
+}
+@media (max-width: 800px) {
+  .dashboard-loading { display: none; }
+}
 </style>
