@@ -390,6 +390,10 @@ export interface PartyEvidence {
 }
 
 export interface PartyGroupAnalysis {
+  /** 全员强身份可核验且分属两队的历史场次。 */
+  opposedGames: number;
+  /** 最近连续同队的已结束场次，遇到任一成员单独对局即停止。 */
+  consecutiveGames: number;
   relationKind: "recent" | "historical";
   /** 数据覆盖与身份覆盖，0..100；并非组队概率。 */
   evidenceCoverage: { complete: number; identity: number };

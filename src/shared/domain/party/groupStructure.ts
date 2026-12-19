@@ -17,6 +17,8 @@ export type StructuralPartyGroup = {
   confidenceScore: number;
   completeCoverage: number;
   identityCoverage: number;
+  opposedGames: number;
+  consecutiveGames: number;
   members: RecentSumInfo[];
   requiredGames: number;
   /** 结构层总同队次数；对局内结果包含当前对局。 */
@@ -244,7 +246,8 @@ export const buildPartyGroupsStructure = (
         // 仅在调用方没显式覆盖 requiredGames（用了 size-based 默认值）
         // 时启用 fallback。近期窗口初筛传 requiredGames=3 是有意压
         // 高门槛、不希望被 fallback 削弱。
-        if (requiredGames !== defaultRequiredGames) continue;
+        if (options.requiredGames !== undefined || options.minimumGames !== undefined ||
+            options.requireWindowMembership || games < 2) continue;
         let passesFallback = false;
 
         // 第 1 段：连续同队松弛

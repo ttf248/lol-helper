@@ -1081,3 +1081,44 @@ test('team hydration does not rewrite unchanged historical rows', async () => {
   assert.equal(updated.games.length,500);
   assert.deepEqual(writes.map(games=>games.map(g=>g.gameId)),[[501]]);
 });
+
+test('a three-player group needs three recent games even when the historical threshold is also three', () => {
+  const team = [0,1,2].map(player);
+  const games = [fullGame(1)];
+  const snapshots = new Map(team.map(p => [p.puuid,snapshot(games)]));
+  const current = analytics.buildCurrentMatchGame(team,[],420,99);
+  const groups = analytics.buildCurrentTeamPartyGroups(team,snapshots,current,new Map());
+  assert.equal(groups.filter(g=>g.relationKind === 'recent').length,0);
+});
+test('separate pairwise encounters do not prove a historical triple', () => {
+  const team = [0,1,2].map(player);
+  const games = [0,1,2,0,1,2].map((out,i) => {
+    const g = fullGame(i+1);
+    g.participants[out].teamId = 200;
+    return g;
+  });
+  const snapshots = new Map(team.map(p=>[p.puuid,snapshot(games)]));
+  const groups = analytics.buildPartyGroupsStructure(team,snapshots);
+  assert.equal(groups.filter(g=>g.members.length===3).length,0);
+  assert.equal(groups.filter(g=>g.members.length===2).length,3);
+});
+
+test('opposed matches interrupt the current streak and require all identities', () => {
+  const team = [player(0),player(1)], now = Date.now();
+  const games = [1,2,3,4].map(i => fullGame(i,now-i*1000));
+  games[1].participants[1].teamId = 200;
+  games[3].participants[1].teamId = 200;
+  games[3].participants[1].puuid = 'summoner-id:2';
+  const scores = scoring.scorePartyEvidence(team,[games[0],games[2]],games,now);
+  assert.equal(scores.opposedGames,1);
+  assert.equal(scores.consecutiveGames,1);
+});
+
+test('upgrading team evidence invalidates the overlay shortcut on the same player snapshots', () => {
+  const team = [player(0),player(1)], games = [fullGame(1),fullGame(2)];
+  const snapshots = new Map(team.map(p => [p.puuid, snapshot([])]));
+  analytics.applyTeamAnalysis(team,[],snapshots,new Map(),420,99,[new Map(),new Map()]);
+  assert.equal(team[0].recentAnalysis.partyGroups.length,0);
+  analytics.applyTeamAnalysis(team,[],snapshots,new Map(),420,99,[new Map(games.map(g=>[g.gameId,g])),new Map()]);
+  assert.equal(team[0].recentAnalysis.partyGroups[0].historicalGames,2);
+});

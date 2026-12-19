@@ -39,6 +39,8 @@ export const applyPartyGroupOverlay = (
   return {
     members,
     relationKind: recentWindowGames === undefined ? "historical" : "recent",
+    opposedGames: structure.opposedGames,
+    consecutiveGames: structure.consecutiveGames,
     evidenceCoverage: { complete: structure.completeCoverage, identity: structure.identityCoverage },
     requiredGames: structure.requiredGames,
     recentWindowGames,

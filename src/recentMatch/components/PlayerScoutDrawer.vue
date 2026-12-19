@@ -10,7 +10,7 @@ import type {
 import {
   confidenceLabel,
   formatRate,
-  partyGroupKindLabel,
+  evidenceLabel,
   partyGroupTeammates,
   partyGroupTitle,
 } from "@/shared/domain/party";
@@ -127,16 +127,19 @@ const historySourceLabel = (source: string) => sharedHistorySourceLabel(source);
             <div class="party-info-head">
               <strong>{{ partyGroupTitle(partyGroup.group, isFri ? "友方" : "敌方", partyGroup.ordinal) }}</strong>
               <n-tag size="tiny" :bordered="false" :type="partyGroup.group.relationKind === 'recent' ? 'success' : 'default'">
-                {{ partyGroupKindLabel(partyGroup.group) }}
+                {{ evidenceLabel(partyGroup.group, player.recentAnalysis.partyCoverage?.status === 'ready') }}
               </n-tag>
             </div>
             <div class="evidence-grid">
-              <span>最近窗口 {{ partyGroup.group.recentWindowGames ?? "未核验" }}</span>
+              <span>近五局同队 {{ partyGroup.group.recentWindowGames ?? "—" }}</span>
+              <span>连续同队 {{ partyGroup.group.consecutiveGames }} 场</span>
+              <span>分属两队 {{ partyGroup.group.opposedGames }} 场</span>
               <span>历史同队 {{ partyGroup.group.historicalGames ?? partyGroup.group.games }} 场</span>
               <span>共同胜率 {{ formatRate(partyGroup.group.winRate) }}</span>
               <span>阵容完整 {{ partyGroup.group.evidenceCoverage.complete }}%</span>
               <span>强身份覆盖 {{ partyGroup.group.evidenceCoverage.identity }}%</span>
               <span>稳定度 {{ partyGroup.group.stabilityScore }}/100</span>
+              <span>最近同队 {{ partyGroup.group.lastActiveDays == null ? "—" : partyGroup.group.lastActiveDays + " 天前" }}</span>
             </div>
             <div class="evidence-timeline" aria-label="最近共同对局">
               <button v-for="item in partyGroup.group.evidence.filter(e => !e.isCurrentMatch).slice(0, 8)"

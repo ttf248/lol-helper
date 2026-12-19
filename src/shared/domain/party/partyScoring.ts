@@ -11,13 +11,15 @@ export function indexObservations(players: RecentSumInfo[], games: NormalizedHis
   const timeline = games.filter(game => game.source !== "current-match")
     .sort((a,b) => b.gameCreation - a.gameCreation || b.gameId - a.gameId)
     .map(game => {
-      let present = 0, strong = 0;
+      let present = 0, strong = 0, blue = 0, red = 0;
       players.forEach((player, i) => {
         const p = findPlayerParticipant(game, player);
         if (p) present |= 1 << i;
+        if (p?.teamId === 100) blue |= 1 << i;
+        if (p?.teamId === 200) red |= 1 << i;
         if (p && isStrongPuuid(p.puuid)) strong |= 1 << i;
       });
-      return { game, present, strong, complete: historyGameQuality(game) === "complete" };
+      return { game, present, strong, blue, red, complete: historyGameQuality(game) === "complete" };
     });
   return { bits, timeline };
 }
@@ -61,10 +63,13 @@ export const scorePartyEvidence = (
   }
   const age = latestGameAt ? Math.max(0, (now - latestGameAt) / DAY_MS) : Infinity;
   const decay = 2 ** (-age / 30);
+  let opposedGames = 0;
   let observed = 0, complete = 0, recentObserved = 0, consecutive = 0, shared = 0, strong = 0;
   for (const item of index.timeline) {
     if (!(item.present & mask)) continue;
     observed++;
+    if ((item.strong & mask) === mask && ((item.blue | item.red) & mask) === mask &&
+        (item.blue & mask) && (item.red & mask)) opposedGames++;
     if (item.complete) complete++;
     if (item.game.gameCreation >= recentCutoff) recentObserved++;
     if (!ids.has(item.game.gameId)) continue;
@@ -83,6 +88,8 @@ export const scorePartyEvidence = (
   return {
     latestGameAt,
     recentGames,
+    opposedGames,
+    consecutiveGames: consecutive,
     stabilityScore: Math.round(
       40 * Math.min(weightedGames / weightedGamesCapValue, 1) +
       20 * ratio * decay +

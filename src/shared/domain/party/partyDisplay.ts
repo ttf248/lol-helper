@@ -100,7 +100,18 @@ export const partyGroupTitle = (
 ): string => `${teamLabel}${group.relationKind === "recent" ? "近期" : "历史"}同队小组 ${"①②③④⑤".charAt(ordinal - 1) || ordinal}`;
 
 export const partyGroupKindLabel = (group: PartyGroupAnalysis): string =>
-  `${partySizeLabel(group.members.length)}组队`;
+  `${partySizeLabel(group.members.length)}${group.relationKind === "recent" ? "疑似组队" : "历史同队"}`;
+
+/** 标签描述可核验的样本，不输出未经校准的组队概率。 */
+export function evidenceLabel(group: PartyGroupAnalysis, verified: boolean): string {
+  const n = group.historicalGames ?? group.games;
+  if (!n || !group.evidenceCoverage.identity) return "身份样本不足";
+  if (group.relationKind === "historical") return n >= 5 ? "历史高频同队" : "曾经同队";
+  if (!verified) return "近期窗口待核验";
+  const strong = (group.recentWindowGames ?? 0) >= 4 && group.consecutiveGames >= 2 &&
+    group.evidenceCoverage.identity === 100 && group.opposedGames < n;
+  return strong ? "近期连续同队" : "近期疑似组队";
+}
 
 /**
  * 把 PartyGroupAnalysis 映射成稳定的字符串 key（按 PUUID 排序拼接）。
