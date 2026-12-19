@@ -49,10 +49,10 @@ League Client（LCU 服务）
 
 - `src/background/background.ts`：后台页面的事件和游戏流程协调；
 - `src/background/utils/creatWindow.ts`：创建和管理 Tauri WebView 窗口；
-- `src/main/`：主界面；
-- `src/queryMatch/`：查询对局界面；
-- `src/matchAnalysis/`：战绩分析界面；
-- `src/recentMatch/`：最近对局界面。
+- `src/main/`：主界面与设置抽屉；
+- `src/queryMatch/`：查询对局与历史分析工作区（包含本地搜索召唤师与拆分后的 `analytics/` 子组件）；
+- `src/recentMatch/`：全景战绩分析 / 实时与离线复盘对局面板；
+- `src/shared/`：跨窗口共享层（设计令牌消费、类型契约、配置/HTTP/窗口桥接、按域拆分的数据库门面 `services/db/`、`domain/teamMetrics.ts`、`domain/format.ts` 与统一面板 `components/matchBoard/`）。
 
 ## 3. Tauri 窗口模型
 
@@ -63,8 +63,7 @@ Tauri 首先创建主窗口；首屏列表就绪后创建隐藏后台，空库�
 | `background` | `src/background/index.html` | 隐藏后台协调页面 |
 | `mainWindow` | `src/main/index.html` | 主界面 |
 | `queryMatchWindow` | `src/queryMatch/index.html` | 查询对局 |
-| `matchAnalysisWindow` | `src/matchAnalysis/index.html` | 战绩分析 |
-| `recentMatchWindow` | `src/recentMatch/index.html` | 最近对局 |
+| `recentMatchWindow` | `src/recentMatch/index.html` | 全景战绩分析 / 实时与离线复盘对局面板 |
 
 这些页面是多个前端 WebView 窗口，不是多个独立的 Rust 后端服务。它们共享同一个 `local-test-lab.exe` 进程中的 Tauri/Rust 后端状态。
 
