@@ -1,7 +1,7 @@
 {
 	"name": "local-test-lab",
 	"private": true,
-	"version": "3.27.1615",
+	"version": "3.27.1616",
 	"type": "module",
 	"packageManager": "pnpm@9.15.9",
 	"scripts": {
