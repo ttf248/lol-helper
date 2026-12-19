@@ -22,7 +22,7 @@ import {
 } from "@/shared/domain/display";
 import { positionLabel as positionLabelShared } from "@/lcu/utils";
 
-const props = defineProps<{
+defineProps<{
   show: boolean;
   player: RecentSumInfo | null;
   isFri: boolean;

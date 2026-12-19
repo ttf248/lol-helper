@@ -3,7 +3,7 @@ import { NTag } from "naive-ui";
 import type { PartyGroupAnalysis } from "@/shared/types/analysis";
 import { partyGroupKindLabel, partyGroupTitle } from "@/shared/domain/party";
 
-const props = defineProps<{
+defineProps<{
   sideLabel: "友方" | "敌方";
   groups: readonly PartyGroupAnalysis[];
   fourPlusOneKeys?: ReadonlySet<string>;

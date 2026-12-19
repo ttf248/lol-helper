@@ -23,7 +23,7 @@ const loadAnalytics = (database, api = {}) => createLoader({
   '@/utils/logger': { logger },
   '@/lcu/aboutMatch': api,
   '@/utils/lcuStatus': { lcuStatus: { connected: true } },
-  '@/main/utils/request': { canRefreshModeration: () => false },
+  '@/shared/services/http': { canRefreshModeration: () => false },
   '@/main/views/record/blackList': { default: class {} },
   '@/recentMatch/utils/databaseCache': database,
 })('src/recentMatch/utils/recentAnalytics.ts');

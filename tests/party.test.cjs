@@ -22,7 +22,7 @@ const makeAnalytics = (services = {}) => {
   const load = createLoader({
   '@/utils/logger': { logger: silentLogger },
   '@/utils/lcuStatus': { lcuStatus: { connected: true } },
-  '@/main/utils/request': { canRefreshModeration: () => false },
+  '@/shared/services/http': { canRefreshModeration: () => false },
   '@/lcu/aboutMatch': {},
   '@/main/views/record/blackList': { default: class {} },
   '@/recentMatch/utils/databaseCache': {},
