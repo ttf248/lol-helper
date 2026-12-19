@@ -42,6 +42,14 @@ pub async fn get_cached_match_history(
 }
 
 #[tauri::command]
+pub async fn get_cached_roster_history(
+    state: tauri::State<'_, DatabaseState>,
+    request: CachedTeamHistoryQuery,
+) -> Result<Vec<CachedMatchGame>, String> {
+    state.cached_roster_history(request).await
+}
+
+#[tauri::command]
 pub async fn get_cached_team_match_history(
     state: tauri::State<'_, DatabaseState>,
     request: CachedTeamHistoryQuery,

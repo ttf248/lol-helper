@@ -205,54 +205,9 @@ impl DatabaseState {
         let offset = request.offset.max(0);
         let rows = client
             .query(
-                "WITH selected_matches AS (
-                     SELECT m.game_id, m.game_creation, m.queue_id, m.mode_key, m.source
-                     FROM matches m
-                     JOIN match_participants target
-                       ON target.game_id = m.game_id
-                      AND target.puuid = $1
-                     WHERE (
-                            $2::TEXT IS NULL
-                         OR m.mode_key = $2
-                         OR ($2 = 'match' AND m.queue_id IN (400, 430, 490))
-                         OR ($2 = 'ranked' AND m.queue_id IN (420, 440))
-                         OR ($2 = 'aram' AND m.queue_id IN (450))
-                         OR ($2 = 'hex-aram' AND m.queue_id IN (2400, 2401))
-                         OR ($2 = 'other' AND m.queue_id NOT IN (400, 430, 490, 420, 440, 450, 2400, 2401))
-                     )
-                       AND ($3::INTEGER IS NULL OR m.queue_id = $3)
-                     ORDER BY m.game_creation DESC, m.game_id DESC
-                     LIMIT $4 OFFSET $5
-                 )
-                 SELECT selected_matches.game_id, selected_matches.game_creation,
-                        selected_matches.queue_id, selected_matches.mode_key,
-                        selected_matches.source,
-                        EXISTS(SELECT 1 FROM game_details d WHERE d.game_id = selected_matches.game_id) AS detail_available,
-                        COALESCE(
-                            jsonb_agg(
-                                jsonb_build_object(
-                                    'puuid', p.puuid,
-                                    'summonerId', p.summoner_id,
-                                    'summonerName', p.summoner_name,
-                                    'teamId', p.team_id,
-                                    'championId', p.champion_id,
-                                    'position', p.position,
-                                    'kills', p.kills,
-                                    'deaths', p.deaths,
-                                    'assists', p.assists,
-                                    'win', p.win
-                                ) ORDER BY p.puuid
-                            ) FILTER (WHERE p.puuid IS NOT NULL),
-                            '[]'::jsonb
-                        ) AS participants
-                 FROM selected_matches
-                 JOIN match_participants p ON p.game_id = selected_matches.game_id
-                 GROUP BY selected_matches.game_id, selected_matches.game_creation,
-                          selected_matches.queue_id, selected_matches.mode_key,
-                          selected_matches.source
-                 ORDER BY selected_matches.game_creation DESC, selected_matches.game_id DESC",
+                include_str!("roster.sql"),
                 &[
-                    &request.puuid,
+                    &vec![request.puuid.clone()],
                     &request.mode_key,
                     &request.queue_id,
                     &limit,
@@ -264,20 +219,7 @@ impl DatabaseState {
 
         let result: Result<Vec<CachedMatchGame>, String> = rows
             .into_iter()
-            .map(|row| {
-                let participants_value: Value = row.get("participants");
-                let participants = serde_json::from_value(participants_value)
-                    .map_err(|error| format!("缓存参与者解析失败: {error}"))?;
-                Ok(CachedMatchGame {
-                    detail_available: row.get("detail_available"),
-                    game_id: row.get("game_id"),
-                    game_creation: row.get("game_creation"),
-                    queue_id: row.get("queue_id"),
-                    mode_key: row.get("mode_key"),
-                    source: row.get("source"),
-                    participants,
-                })
-            })
+            .map(parse_match)
             .collect();
 
         match &result {
@@ -308,6 +250,22 @@ impl DatabaseState {
             ),
         }
         result
+    }
+
+    pub async fn cached_roster_history(
+        &self,
+        request: CachedTeamHistoryQuery,
+    ) -> Result<Vec<CachedMatchGame>, String> {
+        if request.puuids.is_empty() || request.puuids.len() > 10 {
+            return Err("Expected 1 to 10 players".into());
+        }
+        let client = self.require_client().await?;
+        let limit = request.limit.clamp(1, 500);
+        let rows = client.query(
+            include_str!("roster.sql"),
+            &[&request.puuids, &request.mode_key, &None::<i32>, &limit, &0_i64],
+        ).await.map_err(|error| error.to_string())?;
+        rows.into_iter().map(parse_match).collect()
     }
 
     pub async fn cached_team_history(
@@ -378,21 +336,7 @@ impl DatabaseState {
             .await
             .map_err(|error| error.to_string())?;
 
-        rows.into_iter()
-            .map(|row| {
-                let participants_value: Value = row.get("participants");
-                Ok(CachedMatchGame {
-                    detail_available: row.get("detail_available"),
-                    game_id: row.get("game_id"),
-                    game_creation: row.get("game_creation"),
-                    queue_id: row.get("queue_id"),
-                    mode_key: row.get("mode_key"),
-                    source: row.get("source"),
-                    participants: serde_json::from_value(participants_value)
-                        .map_err(|error| format!("团队缓存参与者解析失败: {error}"))?,
-                })
-            })
-            .collect()
+        rows.into_iter().map(parse_match).collect()
     }
 
     pub async fn summary(&self) -> Result<DatabaseSummary, String> {
@@ -575,4 +519,19 @@ impl DatabaseState {
         );
         Ok(result)
     }
+}
+
+fn parse_match(row: Row) -> Result<CachedMatchGame, String> {
+    let participants_value: Value = row.get("participants");
+    let participants = serde_json::from_value(participants_value)
+        .map_err(|error| format!("缓存参与者解析失败: {error}"))?;
+    Ok(CachedMatchGame {
+        detail_available: row.get("detail_available"),
+        game_id: row.get("game_id"),
+        game_creation: row.get("game_creation"),
+        queue_id: row.get("queue_id"),
+        mode_key: row.get("mode_key"),
+        source: row.get("source"),
+        participants,
+    })
 }

@@ -198,3 +198,18 @@ test('interactive tasks overtake queued work and cancelled tasks never start', a
   await Promise.all([running, low, high]);
   assert.deepEqual(order,['high','low']);
 });
+
+test('batch applies a per-player cap, shares games and seeds team history', async () => {
+  const only = id => ({...game(id),participants:game(id).participants.slice(0,1)});
+  const calls = [];
+  const db = loadDatabase(async op => {calls.push(op); return [only(4),game(3),game(2)];});
+  await db.preloadRosterHistory([['self','other1']], 'ranked', 2);
+  const read = puuid => db.getCachedHistory({puuid,modeKey:'ranked',limit:2});
+  const a = await read('self'), b = await read('other1');
+  assert.deepEqual(a.map(g=>g.gameId),[4,3]);
+  assert.deepEqual(b.map(g=>g.gameId),[3,2]);
+  assert.equal(a[1],b[0]);
+  const team = await db.getCachedTeamHistory({puuids:['other1','self'],modeKey:'ranked',limit:2});
+  assert.deepEqual(team,a);
+  assert.deepEqual(calls,['get_cached_roster_history']);
+});

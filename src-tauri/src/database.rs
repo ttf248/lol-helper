@@ -341,6 +341,33 @@ mod tests {
         assert!(active.status.read().await.available);
     }
     #[tokio::test]
+    #[ignore = "requires a disposable PostgreSQL database"]
+    async fn roster_history_limits_each_player_before_deduplication() {
+        let url = std::env::var("FRANK_QA_DATABASE_URL").unwrap();
+        let db = DatabaseState::from_url(Some(url));
+        db.ensure_schema().await.unwrap();
+        let request: CacheHistoryRequest = serde_json::from_value(serde_json::json!({
+            "puuid":"qa-a", "modeKey":"ranked",
+            "games": (1..=4).map(|id| serde_json::json!({
+                "gameId":id, "gameCreation":id, "queueId":420, "modeKey":"ranked","source":"qa",
+                "participants": (["qa-a","qa-b"]).iter().take(if id == 4 {1} else {2}).map(|p|
+                    serde_json::json!({"puuid":p,"teamId":100,"championId":1,"position":"TOP",
+                        "kills":1,"deaths":2,"assists":3,"win":true})
+                ).collect::<Vec<_>>()
+            })).collect::<Vec<_>>()
+        })).unwrap();
+        db.cache_history(request).await.unwrap();
+        let games = db.cached_roster_history(CachedTeamHistoryQuery {
+            puuids: vec!["qa-a".into(), "qa-b".into()], mode_key: Some("ranked".into()), limit: 2,
+        }).await.unwrap();
+        assert_eq!(games.iter().map(|g| g.game_id).collect::<Vec<_>>(), vec![4,3,2]);
+        let page = db.cached_history(CachedHistoryQuery {
+            puuid: "qa-b".into(), mode_key: None, queue_id: Some(420), offset: 1, limit: 1,
+        }).await.unwrap();
+        assert_eq!(page[0].game_id, 2);
+    }
+
+    #[tokio::test]
     #[ignore = "requires a disposable PostgreSQL database; run benchmark-startup.py"]
     async fn failed_auth_keeps_active_pool() {
         let url = std::env::var("FRANK_QA_DATABASE_URL").expect("disposable database required");

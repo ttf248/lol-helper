@@ -1,3 +1,4 @@
+import { historyGameQuality } from "@/recentMatch/utils/historyData";
 import { lcuStatus } from "@/utils/lcuStatus";
 import type { MatchModeKey } from "@/recentMatch/utils/matchMode";
 import { findTopChamp } from "@/queryMatch/utils/analysisSummary";
@@ -54,12 +55,18 @@ export const historyActions = {
 				const lastServerPage = Math.floor(
 					(targetEnd - 1) / HISTORY_SERVER_PAGE_SIZE,
 				);
-				for (
-					let serverPage = 0;
+                // 一次读取目标页之前的连续覆盖区间，发现空洞后逐页核验，避免新写入改变偏移。
+                const prefix = lastServerPage > 0 && !reachedEnd
+                    ? await getCachedHistoryPage(puuid, 0, lastServerPage * HISTORY_SERVER_PAGE_SIZE) : [];
+                const gap = prefix.findIndex(game => historyGameQuality(game) !== "complete");
+                const firstPage = Math.floor((gap < 0 ? prefix.length : gap) / HISTORY_SERVER_PAGE_SIZE);
+                for (
+                    let serverPage = firstPage;
 					serverPage <= lastServerPage && !reachedEnd;
 					serverPage += 1
 				) {
-					const result = await baseMatch.fetchAndCacheSinglePage(
+                    if (request !== this.pageRequestId || puuid !== this.sumInfo?.info.puuid) return false;
+                    const result = await baseMatch.fetchAndCacheSinglePage(
 						puuid,
 						serverPage,
 					);
@@ -68,7 +75,8 @@ export const historyActions = {
 						break;
 					}
 				}
-				cached = await getCachedHistoryPage(puuid, offset, pageSize);
+                if (request !== this.pageRequestId) return false;
+                cached = await getCachedHistoryPage(puuid, offset, pageSize);
 			}
 			if (request !== this.pageRequestId) return false;
 			this.matchList = baseMatch.getSimpleMatchList(cached, puuid);

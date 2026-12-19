@@ -322,6 +322,38 @@ const getCachedHistoryRead = async (
   }
 };
 
+/** SQL 对每人分别限量，按时间倒序返回并集。个人页与团队页复用同一份对局对象。 */
+export async function preloadRosterHistory(teams: string[][], modeKey: MatchModeKey, limit: number) {
+  const puuids = Array.from(new Set(teams.flat().filter(Boolean)));
+  if (!puuids.length || puuids.length > 10) return;
+  const revision = databaseCacheRevision;
+  try {
+    const rows = await invoke<CachedGame[]>("get_cached_roster_history", {
+      request: { puuids, modeKey, limit },
+    });
+    if (revision !== databaseCacheRevision || !Array.isArray(rows)) return;
+    const games = normalizeCachedGames(rows);
+    const fetchedAt = Date.now();
+    const pages = new Map(puuids.map(id => [id, [] as NormalizedHistoryGame[]]));
+    for (const game of games) {
+      for (const participant of game.participants) {
+        const page = pages.get(participant.puuid);
+        if (page && page.length < limit) page.push(game);
+      }
+    }
+    for (const [puuid, value] of pages) {
+      historyCache.set(historyCacheKey({puuid, modeKey, limit}), {value, fetchedAt});
+    }
+    for (const team of teams) {
+      const ids = new Set(team.filter(Boolean));
+      const value = games.filter(game => game.participants.some(p => ids.has(p.puuid))).slice(0, limit);
+      teamHistoryCache.set(teamHistoryCacheKey({puuids: [...ids], modeKey, limit}), {value, fetchedAt});
+    }
+  } catch (error) {
+    logger.warn({tag:"db.roster", message:String(error)});
+  }
+}
+
 /** 当前一支队伍统一使用的本地历史证据，避免前端拼接逐玩家历史。 */
 export const getCachedTeamHistory = async (
   query: CachedTeamHistoryQuery,

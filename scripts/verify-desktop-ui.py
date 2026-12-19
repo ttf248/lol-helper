@@ -199,6 +199,9 @@ with sync_playwright() as pw:
         assert graph.locator('path[opacity="0.92"]').count() == 1
         assert graph.locator('path[opacity="0.12"]').count() > 0
         replay.keyboard.press("Escape")
+        replay_calls = Counter(replay.evaluate("window.__qaCalls"))
+        assert replay_calls["get_cached_roster_history"] == 1
+        assert not replay_calls["get_cached_match_history"] and not replay_calls["get_cached_team_match_history"]
         print("replay: graph curves and single-edge hover verified", flush=True)
         replay.locator(".player-expand-button").first.click()
         replay.wait_for_function(

@@ -28,7 +28,9 @@ import { replayRoster, resolvePanelRoster } from "./utils/panel";
 import { computeTeamSummary } from "@/shared/domain/teamMetrics";
 import { readLocalSumInfo } from "@/utils/localSumInfo";
 import { assetUrl } from "@/utils/assetUrl";
-import { getCachedSessionByLcuGameId, getCachedGameDetail, type CachedSessionPlayerPick } from "./utils/databaseCache";
+import { modeForQueue } from "./utils/matchMode";
+import { HISTORY_CACHE_PAGE_SIZE } from "./utils/historyConfig";
+import { preloadRosterHistory, getCachedSessionByLcuGameId, getCachedGameDetail, type CachedSessionPlayerPick } from "./utils/databaseCache";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import ChampInfo from "@/recentMatch/components/champInfo.vue";
@@ -255,6 +257,11 @@ const init = () => {
             // 每个玩家都必须按自己的 PUUID + 模式读取历史。旧的主面板
             // simpleMatchList 只有 summonerId 索引，无法证明记录属于当前
             // 队友，不能再作为队友历史的快捷数据源。
+            await preloadRosterHistory(
+                [allSumInfo.friendList, allSumInfo.enemyList].map(team => team.map(p => p.puuid)),
+                modeForQueue(allSumInfo.queueId), HISTORY_CACHE_PAGE_SIZE,
+            );
+            if (version !== generation) return;
             await Promise.all([
                 getCompleteSumInfo(
                     allSumInfo.friendList,

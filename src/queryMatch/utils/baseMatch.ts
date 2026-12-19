@@ -1,3 +1,4 @@
+import { historyTasks } from "@/shared/services/taskQueue";
 import { Lru } from "@/utils/lru";
 import { uniqueIdentityMatch } from "@/recentMatch/utils/participantLookup";
 import { lcuStatus } from "@/utils/lcuStatus";
@@ -398,10 +399,8 @@ export default class BaseMatch {
             // 主页列表可以使用摘要接口，但写入历史分析缓存的后台任务必须
             // 使用完整 participant 接口；否则 PG 里只有当前玩家一条记录，
             // 首页历史分析永远无法恢复队友关系。
-            const pageResult = await queryMatchHistoryFullWithSource(
-                puuid,
-                pageIndex * pageSize,
-                (pageIndex + 1) * pageSize,
+            const pageResult = await historyTasks.schedule(4, () =>
+                queryMatchHistoryFullWithSource(puuid, pageIndex * pageSize, (pageIndex + 1) * pageSize),
             );
 
             if (pageResult === null) {
@@ -581,10 +580,8 @@ export default class BaseMatch {
         }
 
         // 本地没有完整队伍 → 单页拉服务器完整 participant
-        const pageResult = await queryMatchHistoryFullWithSource(
-            puuid,
-            begIndex,
-            endIndex,
+        const pageResult = await historyTasks.schedule(1, () =>
+            queryMatchHistoryFullWithSource(puuid, begIndex, endIndex),
         );
         if (pageResult === null) {
             return { cachedGames: 0, reachedEnd: false };

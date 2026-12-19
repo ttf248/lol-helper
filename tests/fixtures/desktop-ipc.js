@@ -76,6 +76,7 @@
                 const m = { average: 100, delta: 10, winAverage: 105, lossAverage: 95, samples: 50 };
                 return { ...summary, actualGames: 50, windowSize: 50, winRate: 54, wins: 27, losses: 23, streakType: 'win', streakCount: 2, source: 'postgres', quality: { detailCoverage: 100, completeGames: 50, detailGames: 50, totalGames: 50, metricCoverage: {}, sources: [] }, recentGames: 10, recentWins: 7, previousGames: 10, previousWins: 4, metrics: Object.fromEntries(['kda', 'damagePerMinute', 'goldPerMinute', 'csPerMinute', 'visionPerMinute', 'teamDamageShare', 'teamObjectiveScore', 'damageTakenPerMinute', 'firstTowerRate', 'firstBloodRate'].map(k => [k, m])), champions: [], positions: [], insights: [], trend: history.slice(0, 20).map(g => ({ ...g, championId: 1, kda: 3, win: true, position: 'UNKNOWN' })) };
             }
+            if (cmd === 'get_cached_roster_history') return history;
             if (cmd === 'get_cached_match_history')
                 return history.slice(args.request?.offset ?? 0, (args.request?.offset ?? 0) + (args.request?.limit ?? 20));
             if (cmd === 'get_cached_game_detail')
