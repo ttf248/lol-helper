@@ -1,6 +1,6 @@
 import { PartyMember, PlayerModerationInfo, PlayerRecentAnalysis, RecentNetworkAnalysis, RecentNetworkEdge, RecentNetworkNode, RecentSumInfo } from "@/recentMatch/utils/queryTypes";
 import { PARTY_RECENT_MATCH_COUNT, emptyModeration, type NormalizedHistoryGame, type PlayerHistorySnapshot } from "./analysisHistory";
-import { buildHistoryEvidence } from "@/recentMatch/utils/historyEvidence";
+import { buildHistoryEvidence, preferCompleteGame } from "@/recentMatch/utils/historyEvidence";
 import { findPlayerParticipant } from "@/recentMatch/utils/participantLookup";
 import { applyPartyGroupOverlay, buildCurrentMatchGame, buildCurrentTeamPartyGroups, buildOpponentStats, buildPartyGroupsStructure, buildPlayerAnalysis, isCurrentMatchGame } from "./playerAndPartyStats";
 import { historyGameQuality } from "@/recentMatch/utils/historyData";
@@ -88,7 +88,7 @@ const getTeamPartyCoverage = (
       .sort((a, b) => b.gameCreation - a.gameCreation || b.gameId - a.gameId)
       .slice(0, PARTY_RECENT_MATCH_COUNT - 1);
     return window.length === PARTY_RECENT_MATCH_COUNT - 1 && window.every((game) =>
-      historyGameQuality(evidence.get(game.gameId) || game) === "complete",
+      historyGameQuality(preferCompleteGame(evidence.get(game.gameId), game)) === "complete",
     );
   });
   return {

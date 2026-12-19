@@ -1,3 +1,4 @@
+import "@/shared/services/db/events";
 import { invoke } from "@tauri-apps/api/core";
 import { configInit } from "@/background/utils/config";
 import { setTheme } from "@/utils/themeBus";

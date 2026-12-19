@@ -167,3 +167,19 @@ test('a completed old profile read cannot refill the alternate identity key afte
   assert.equal((await db.getCachedSummonerByPuuid('profile')).summonerName, 'new');
   assert.deepEqual(commands, ['get_cached_summoner_by_id', 'get_cached_summoner_by_puuid']);
 });
+
+test('one write invalidates every participant and preserves unrelated cached pages', async () => {
+  let reads = 0;
+  const db = loadDatabase(async op => op === 'get_cached_match_history' ? [game(++reads)] : 1);
+  const read = puuid => db.getCachedHistory({ puuid, limit: 1 });
+  await read('other1'); await read('stranger');
+  await db.cacheHistory({puuid:'self', modeKey:'ranked', source:'test', games:[game(1)]});
+  await read('other1'); await read('stranger');
+  assert.equal(reads, 3);
+});
+test('partial team evidence cannot replace a complete individual game', () => {
+  const {preferCompleteGame} = createLoader({'@/utils/logger':{logger}})('src/recentMatch/utils/historyEvidence.ts');
+  const full = game(1), partial = {...full,participants: full.participants.slice(0,8)};
+  assert.equal(preferCompleteGame(full,partial),full);
+  assert.equal(preferCompleteGame(partial,full),full);
+});

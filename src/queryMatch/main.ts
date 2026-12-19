@@ -1,3 +1,4 @@
+import "@/shared/services/db/events";
 import './style.css';
 // @ts-ignore
 import App from './main.vue';

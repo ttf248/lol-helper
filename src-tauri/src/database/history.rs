@@ -33,8 +33,8 @@ impl DatabaseState {
                 "INSERT INTO match_players(puuid, summoner_id, summoner_name, updated_at)
                  VALUES($1, $2, $3, NOW())
                  ON CONFLICT(puuid) DO UPDATE SET
-                   summoner_id = COALESCE(EXCLUDED.summoner_id, match_players.summoner_id),
-                   summoner_name = COALESCE(EXCLUDED.summoner_name, match_players.summoner_name),
+                   summoner_id = CASE WHEN EXCLUDED.summoner_id > 0 THEN EXCLUDED.summoner_id ELSE match_players.summoner_id END,
+                   summoner_name = COALESCE(NULLIF(BTRIM(EXCLUDED.summoner_name), ''), match_players.summoner_name),
                    updated_at = NOW()",
                 &[&request.puuid, &request.summoner_id, &request.summoner_name],
             )
@@ -105,8 +105,8 @@ impl DatabaseState {
                     FROM participant_rows
                     ORDER BY puuid, summoner_id NULLS LAST
                     ON CONFLICT(puuid) DO UPDATE SET
-                        summoner_id = COALESCE(EXCLUDED.summoner_id, match_players.summoner_id),
-                        summoner_name = COALESCE(EXCLUDED.summoner_name, match_players.summoner_name),
+                        summoner_id = CASE WHEN EXCLUDED.summoner_id > 0 THEN EXCLUDED.summoner_id ELSE match_players.summoner_id END,
+                        summoner_name = COALESCE(NULLIF(BTRIM(EXCLUDED.summoner_name), ''), match_players.summoner_name),
                         updated_at = NOW()
                     RETURNING puuid
                 ), upsert_matches AS (

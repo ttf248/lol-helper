@@ -1,4 +1,16 @@
 use super::*;
+use tauri::Emitter;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static HISTORY_REVISION: AtomicU64 = AtomicU64::new(0);
+fn notify_history(app: &tauri::AppHandle, players: Option<std::collections::BTreeSet<String>>) {
+    let revision = HISTORY_REVISION.fetch_add(1, Ordering::Relaxed) + 1;
+    if let Err(error) = app.emit("history_changed", serde_json::json!({
+        "revision": revision, "players": players
+    })) {
+        tracing::warn!(%error, "history notification failed");
+    }
+}
 
 #[tauri::command]
 pub async fn database_status(
@@ -9,10 +21,16 @@ pub async fn database_status(
 
 #[tauri::command]
 pub async fn cache_match_history(
+    app: tauri::AppHandle,
     state: tauri::State<'_, DatabaseState>,
     request: CacheHistoryRequest,
 ) -> Result<usize, String> {
-    state.cache_history(request).await
+    let players = std::iter::once(request.puuid.clone())
+        .chain(request.games.iter().flat_map(|game| game.participants.iter().map(|p| p.puuid.clone())))
+        .collect();
+    let count = state.cache_history(request).await?;
+    notify_history(&app, Some(players));
+    Ok(count)
 }
 
 #[tauri::command]
@@ -159,9 +177,12 @@ pub async fn get_cached_summoner_fallback(
 }
 #[tauri::command]
 pub async fn reconnect_database(
+    app: tauri::AppHandle,
     state: tauri::State<'_, DatabaseState>,
 ) -> Result<DatabaseStatus, String> {
-    state.replace_pool(DatabaseState::configured()).await
+    let status = state.replace_pool(DatabaseState::configured()).await?;
+    if status.available { notify_history(&app, None); }
+    Ok(status)
 }
 #[tauri::command]
 pub async fn get_cached_moderation(

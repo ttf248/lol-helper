@@ -12,7 +12,7 @@ import PartyBadgeStrip from "@/shared/components/matchBoard/PartyBadgeStrip.vue"
 import TeamPlayerRow from "@/shared/components/matchBoard/TeamPlayerRow.vue";
 import PlayerScoutDrawer from "./PlayerScoutDrawer.vue";
 import {
-  computeTeamSummary,
+  computeTeamSummary, selectTeamHighlights,
   resolveVisiblePlayerChips,
 } from "@/shared/domain/teamMetrics";
 import {
@@ -59,16 +59,7 @@ const selected = ref<{ puuid: string; isFri: boolean } | null>(null);
 
 function deriveTeamData(sumList: RecentSumInfo[], isFri: boolean) {
   const summary = computeTeamSummary(sumList);
-  const ranked = sumList
-    .filter((player) => (player.recentAnalysis?.actualGames || 0) >= 3)
-    .slice()
-    .sort(
-      (left, right) =>
-        (right.recentAnalysis?.winRate || 0) - (left.recentAnalysis?.winRate || 0) ||
-        (right.recentAnalysis?.actualGames || 0) - (left.recentAnalysis?.actualGames || 0),
-    );
-  const best = ranked[0] || null;
-  const risk = ranked[ranked.length - 1] || null;
+  const { best, risk } = selectTeamHighlights(sumList);
 
   const groupMap = new Map<string, PartyGroupAnalysis>();
   const currentTeam = new Set(sumList.map((p) => p.puuid));

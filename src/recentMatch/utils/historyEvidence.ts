@@ -54,3 +54,7 @@ export const historyEvidenceStats = (snapshots: Snapshots) => ({
   games: cache.get(snapshots)?.games.size || 0,
   updatedGames: cache.get(snapshots)?.updatedGames || 0,
 });
+
+export function preferCompleteGame(existing: NormalizedHistoryGame | undefined, incoming: NormalizedHistoryGame) {
+  return existing && compareHistoryGameQuality(incoming, existing) <= 0 ? existing : incoming;
+}

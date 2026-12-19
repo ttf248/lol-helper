@@ -56,3 +56,13 @@ test('computeTeamSummary returns null rates and zero totals when no samples exis
   assert.equal(summary.equalWeightWinRate, null);
   assert.ok(!Number.isNaN(summary.weightedWinRate));
 });
+
+test('highlights require an absolute signal, team separation and enough games', () => {
+  const {selectTeamHighlights: pick} = createLoader()('src/shared/domain/teamMetrics.ts');
+  const p = (wins,actualGames=20) => ({recentAnalysis:{wins,actualGames}});
+  for (const team of [[p(20),p(10,10)], [p(0),p(0)], [p(3,3),p(0)]]) {
+    assert.deepEqual(pick(team), {best:null,risk:null});
+  }
+  const best=p(18),risk=p(2);
+  assert.deepEqual(pick([p(3,3),best,risk]),{best,risk});
+});

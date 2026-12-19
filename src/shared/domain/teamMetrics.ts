@@ -178,3 +178,22 @@ export function resolveVisiblePlayerChips(
 
   return chips;
 }
+
+/** 以 10 场五五开为先验。原始胜率仅用于展示，同胜率不因样本量拉开标签。 */
+export function selectTeamHighlights<T extends MinimalPlayerInput>(players: readonly T[]) {
+  const rows = players.flatMap(player => {
+    const a = player.recentAnalysis;
+    const n = a?.actualGames ?? 0;
+    if (n < 5 || !Number.isFinite(a?.wins)) return [];
+    const wins = a!.wins!;
+    return [{ player, rate: wins / n, score: (wins + 5) / (n + 10) }];
+  }).sort((a, b) => b.score - a.score);
+  if (rows.length < 2) return { best: null, risk: null };
+  const mean = rows.reduce((sum, r) => sum + r.score, 0) / rows.length;
+  const rawMean = rows.reduce((sum, r) => sum + r.rate, 0) / rows.length;
+  const top = rows[0], last = rows[rows.length - 1];
+  return {
+    best: top.score >= Math.max(0.55, mean + 0.05) && top.rate >= rawMean + 0.05 ? top.player : null,
+    risk: last.score <= Math.min(0.45, mean - 0.05) && last.rate <= rawMean - 0.05 ? last.player : null,
+  };
+}

@@ -2,7 +2,7 @@ import { CURRENT_MATCH_SOURCE, DAY_MS, PARTY_RECENT_MATCH_COUNT, PARTY_RECENT_MI
 import { ChampionRecentStats, ConfidenceInfo, ConfidenceLevel, MatchItemTypes, OpponentMatchupStats, PartyEvidence, PartyGroupAnalysis, PartyMember, PlayerModerationInfo, PlayerRecentAnalysis, PositionRecentStats, RecentSumInfo, TeammateSynergyStats } from "@/recentMatch/utils/queryTypes";
 import { findPlayerParticipant, participantMatchesPlayer } from "@/recentMatch/utils/participantLookup";
 import { MatchModeKey, isModeQueue } from "@/recentMatch/utils/matchMode";
-import { buildHistoryEvidence } from "@/recentMatch/utils/historyEvidence";
+import { buildHistoryEvidence, preferCompleteGame } from "@/recentMatch/utils/historyEvidence";
 import { buildPartyMembership } from "@/recentMatch/utils/partyMembership";
 import { hasHighWinRateEvidence, scorePartyEvidence } from "@/recentMatch/utils/partyScoring";
 import { historyGameQuality } from "@/recentMatch/utils/historyData";
@@ -803,7 +803,7 @@ export const buildCurrentTeamPartyGroups = (
   const historicalEvidence = new Map(buildHistoryEvidence(snapshots));
   for (const [gameId, game] of localTeamEvidence || []) {
     if (!isCurrentMatchGame(game, currentGame)) {
-      historicalEvidence.set(gameId, game);
+      historicalEvidence.set(gameId, preferCompleteGame(historicalEvidence.get(gameId), game));
     }
   }
 

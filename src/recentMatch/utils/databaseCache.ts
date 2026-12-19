@@ -366,6 +366,18 @@ export const getCachedHistoryPage = async (
   return games;
 };
 
+export function invalidateHistory(puuids: readonly string[]) {
+  databaseCacheRevision++;
+  const affected = new Set(puuids);
+  summaryCache.current = null;
+  teamHistoryCache.clear();
+  for (const cache of [historyCache, playerSummaryCache, historyAnalysisCache]) {
+    for (const key of Array.from(cache.keys())) {
+      if (affected.has(key.split("|", 1)[0])) cache.delete(key);
+    }
+  }
+}
+
 export const cacheHistory = async (request: {
   puuid: string;
   summonerId?: number;
@@ -403,23 +415,7 @@ export const cacheHistory = async (request: {
   });
   try {
     await invoke("cache_match_history", { request: payload });
-    databaseCacheRevision += 1;
-    // Rust 端写入时会同步失效全局 summary_cache，前端一并清空保持口径一致。
-    summaryCache.current = null;
-    for (const key of Array.from(historyCache.keys())) {
-      if (key.startsWith(`${request.puuid}|`)) {
-        historyCache.delete(key);
-      }
-    }
-    teamHistoryCache.clear();
-    for (const key of playerSummaryCache.keys()) {
-      if (key.startsWith(`${request.puuid}|`)) playerSummaryCache.delete(key);
-    }
-    for (const key of Array.from(historyAnalysisCache.keys())) {
-      if (key.startsWith(`${request.puuid}|`)) {
-        historyAnalysisCache.delete(key);
-      }
-    }
+    invalidateHistory([request.puuid, ...request.games.flatMap(game => game.participants.map(p => p.puuid))]);
     logger.info({
       tag: "db.cache",
       message: "写入缓存历史完成",
@@ -626,6 +622,7 @@ export const searchCachedSummoners = async (
 };
 
 export const getDatabaseSummary = async (): Promise<DatabaseSummary> => {
+  const revision = databaseCacheRevision;
   if (isFresh(summaryCache.current ?? undefined, SUMMARY_TTL_MS)) {
     logger.debug({
       tag: "db.cache",
@@ -645,7 +642,7 @@ export const getDatabaseSummary = async (): Promise<DatabaseSummary> => {
   });
   try {
     const value = await invoke<DatabaseSummary>("database_summary");
-    summaryCache.current = { value, fetchedAt: Date.now() };
+    if (revision === databaseCacheRevision) summaryCache.current = { value, fetchedAt: Date.now() };
     logger.info({
       tag: "db.cache",
       message: "读取全局汇总完成",
