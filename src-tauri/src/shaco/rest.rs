@@ -36,3 +36,30 @@ impl RESTClient {
         Ok(serde_json::from_slice(&bytes).unwrap_or(Value::Null))
     }
 }
+
+#[cfg(test)]
+#[tokio::test]
+#[ignore = "requires a signed-in League client"]
+async fn live_lcu_history_contract() {
+    let auth = crate::shaco::utils::process_info::get_auth_info().expect("LCU unavailable");
+    let client = RESTClient::new(auth.token, auth.port);
+    let phase = client
+        .request(reqwest::Method::GET, "/lol-gameflow/v1/gameflow-phase", "")
+        .await
+        .expect("read gameflow");
+    assert!(phase.is_string());
+    let page = client
+        .request(
+            reqwest::Method::GET,
+            "/lol-match-history/v1/products/lol/current-summoner/matches?begIndex=0&endIndex=20",
+            "",
+        )
+        .await
+        .expect("read current history");
+    let games = page
+        .pointer("/games/games")
+        .and_then(Value::as_array)
+        .expect("missing history array");
+    assert!(games.iter().all(|game| game["gameId"].is_number()));
+    println!("LCU history rows: {}", games.len());
+}

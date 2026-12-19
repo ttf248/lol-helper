@@ -24,7 +24,7 @@ with tempfile.TemporaryDirectory(prefix="frank-pg-") as tmp:
     try:
         env = dict(os.environ, FRANK_QA_DATABASE_URL=f"postgresql://qa:{secret}@127.0.0.1:{port}/postgres")
         subprocess.run(["cargo", "test", "--locked", "--manifest-path", "src-tauri/Cargo.toml",
-                        "--lib", "--", "--include-ignored", "--test-threads=1", "--nocapture"],
+                        "--lib", "--", "--include-ignored", "--skip", "live_lcu_history_contract", "--test-threads=1", "--nocapture"],
                        env=env, check=True)
     finally:
         subprocess.run(ctl + ["stop", "-m", "fast"], check=True)
