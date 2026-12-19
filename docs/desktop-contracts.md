@@ -1,57 +1,53 @@
-# 桌面接口与回归基线
+# 桌面接口契约
 
-基线提交为 `38d912b`。下表记录 Rust 注册的业务命令及前端字面量调用所在模块。动态调用或兼容入口以注册表为准。
+本文记录 Rust 宿主注册的 Tauri commands、跨窗口事件与回归基线。
 
-| Tauri command | 前端模块 |
-|---|---|
-| `get_lcu_status` | src/utils/lcuStatus.ts |
-| `reconnect_lcu` | src/utils/lcuStatus.ts |
-| `get_lol_region` | 宿主注册入口 |
-| `start_listener` | 宿主注册入口 |
-| `invoke_lcu` | src/lcu/index.ts |
-| `fetch_sgp_match_history` | src/lcu/sgpMatch.ts |
-| `get_match_list` | 宿主注册入口 |
-| `is_game_start` | src/background/background.ts, src/background/gameFlow.ts |
-| `get_ingame_players` | src/recentMatch/utils/querySummoner.ts |
-| `init_keyboard` | src/background/background.ts |
-| `listen_for_client_start` | src/background/background.ts |
-| `launch_lol` | 宿主注册入口 |
-| `start_tracking_loop` | src/background/utils/creatWindow.ts |
-| `sync_tracker_config` | src/main/common/setting.vue, src/background/utils/creatWindow.ts |
-| `set_borderless_mode` | 宿主注册入口 |
-| `check_borderless_mode` | 宿主注册入口 |
-| `get_app_state` | src/recentMatch/utils/databaseCache.ts, src/background/utils/config.ts |
-| `set_app_state` | src/recentMatch/utils/databaseCache.ts, src/background/utils/config.ts |
-| `get_cached_summoner_fallback` | src/recentMatch/utils/databaseCache.ts |
-| `reconnect_database` | src/main/common/setting.vue |
-| `get_cached_moderation` | src/recentMatch/utils/databaseCache.ts |
-| `cache_moderation` | src/recentMatch/utils/databaseCache.ts |
-| `asset_cache_size` | src/main/common/setting.vue |
-| `clear_asset_cache` | src/main/common/setting.vue |
-| `database_status` | src/recentMatch/utils/databaseCache.ts |
-| `cache_match_history` | src/recentMatch/utils/databaseCache.ts |
-| `get_cached_match_history` | src/recentMatch/utils/databaseCache.ts |
-| `get_cached_team_match_history` | src/recentMatch/utils/databaseCache.ts |
-| `database_summary` | src/recentMatch/utils/databaseCache.ts |
-| `get_cached_player_summary` | src/recentMatch/utils/databaseCache.ts |
-| `get_history_analysis_snapshot` | src/recentMatch/utils/databaseCache.ts |
-| `cache_summoners` | src/recentMatch/utils/databaseCache.ts |
-| `get_cached_summoner_by_puuid` | src/recentMatch/utils/databaseCache.ts |
-| `get_cached_summoner_by_id` | src/recentMatch/utils/databaseCache.ts |
-| `cache_game_detail` | src/recentMatch/utils/databaseCache.ts |
-| `get_cached_game_detail` | src/recentMatch/utils/databaseCache.ts |
-| `cache_game_session` | src/recentMatch/utils/databaseCache.ts |
-| `get_cached_session_for_lcu_game_id` | src/recentMatch/utils/databaseCache.ts |
-| `cache_champion_detail` | src/recentMatch/utils/databaseCache.ts |
-| `get_cached_champion_detail` | src/recentMatch/utils/databaseCache.ts |
-| `search_cached_summoners` | src/recentMatch/utils/databaseCache.ts |
-| `write_frontend_log` | src/utils/logBridge.ts |
+## 1. Tauri Commands
 
-## 事件与样本
+| 命令 | 主要调用方 | 用途 |
+| --- | --- | --- |
+| `get_lcu_status` / `reconnect_lcu` | `src/utils/lcuStatus.ts` | 查询或手动重连 LCU 会话 |
+| `invoke_lcu` | `src/lcu/index.ts` | 经 Rust 代理调用 LCU REST |
+| `fetch_sgp_match_history` | `src/lcu/sgpMatch.ts` | 经 Rust 代理请求 SGP 战绩 |
+| `is_game_start` | `src/background/` | 判断是否进入游戏 |
+| `get_ingame_players` | `src/recentMatch/utils/querySummoner.ts` | 读取 Live Client Data 玩家列表 |
+| `init_keyboard` / `listen_for_client_start` | `src/background/background.ts` | 全局热键与客户端启动监听 |
+| `start_tracking_loop` / `sync_tracker_config` | `src/background/utils/creatWindow.ts`、`src/main/common/setting.vue` | LOL 窗口跟踪与贴边配置 |
+| `get_lol_region` / `start_listener` / `get_match_list` / `launch_lol` / `set_borderless_mode` / `check_borderless_mode` | 宿主注册入口 | 区域、监听、启动与无边框模式兼容入口 |
+| `startup_milestone` | 启动探针 | 记录宿主就绪、主脚本、资料与首屏列表耗时并唤醒后台 |
+| `database_status` / `reconnect_database` | `databaseCache.ts`、`setting.vue` | 数据库健康探测与安全重连 |
+| `database_summary` / `get_cached_player_summary` | `databaseCache.ts` | 全局与单人缓存汇总 |
+| `cache_match_history` / `get_cached_match_history` / `get_cached_team_match_history` | `databaseCache.ts` | 单人/团队战绩读写（防降级 upsert） |
+| `get_history_analysis_snapshot` | `databaseCache.ts` | 生成单人历史分析快照 |
+| `cache_summoners` / `get_cached_summoner_by_puuid` / `get_cached_summoner_by_id` / `get_cached_summoner_fallback` / `search_cached_summoners` | `databaseCache.ts` | 召唤师档案缓存与搜索 |
+| `cache_game_detail` / `get_cached_game_detail` | `databaseCache.ts` | 单局详情缓存 |
+| `cache_game_session` / `get_cached_session_for_lcu_game_id` | `databaseCache.ts` | 结束阵容会话快照 |
+| `cache_champion_detail` / `get_cached_champion_detail` | `databaseCache.ts` | 英雄详情缓存 |
+| `get_cached_moderation` / `cache_moderation` | `databaseCache.ts` | 举报/黑名单本地缓存 |
+| `get_app_state` / `set_app_state` | `databaseCache.ts`、`background/utils/config.ts` | 持久化设置与最近登录账号 |
+| `asset_cache_size` / `clear_asset_cache` | `setting.vue` | 本地图片缓存统计与清理 |
+| `write_frontend_log` | `src/utils/logBridge.ts` | 前端日志转发至宿主日志文件 |
 
-连接管理器发布 `lcu_connection_changed` 和 `lcu_account_changed`。游戏阶段经 `client_status` 投递给后台。主窗口消费 `navigate_summoner`，后台消费 `open_main_window`，对局窗口消费 `load_replay_game` 与 `recent_match_reload`。
+## 2. 跨窗口事件
 
-已有匿名样本覆盖离线本人、历史队友、十人阵容、缺失详情、重复账号 ID 和过期分页请求。运行 `node --test tests/*.test.cjs` 和 `cargo test --manifest-path src-tauri/Cargo.toml`。重整前通过 55 项 Node 测试和 10 项 Rust 测试。原生进程至档案显示的三次基线为 2253、1996、1980 毫秒。
+| 事件 | 发送方 | 消费方 | 说明 |
+| --- | --- | --- | --- |
+| `lcu_connection_changed` | Rust 连接管理器 | 各业务窗口 | 含 `phase`、`generation`、`updatedAt`、`region` |
+| `lcu_account_changed` | Rust 连接管理器 | 主窗口 / 后台 | 登录账号变化时刷新身份与 SGP 凭证 |
+| `client_status` | Rust 监听任务 | `background` | 推送 gameflow 阶段变化 |
+| `navigate_summoner` | 对局面板 / 搜索 | `mainWindow` | 跳转查看指定玩家（带请求 ID） |
+| `open_main_window` | 托盘 / 面板 | `background` | 唤起主窗口 |
+| `load_replay_game` / `recent_match_reload` | 主窗口 / 托盘 | `recentMatchWindow` | 加载指定 `replayGameId` 或刷新面板 |
+| `theme_changed` | 设置抽屉 | 所有窗口 | 亮暗主题即时同步 |
 
+## 3. 离线与异常契约
 
-此次重整保留以上 42 个业务命令，另增 `startup_milestone({stage})`。它记录宿主就绪、主脚本执行、资料显示和列表显示的耗时。列表就绪也会唤醒等待启动的后台窗口。
+- 空库：展示“暂无可显示的离线玩家档案”，支持查看队友缺失提示与重试。
+- 数据库不可用：展示“无法连接本地数据库”，提供打开设置与重连入口；重连失败保留原连接池。
+- 离线模式：`navigator.onLine === false` 或 LCU 未连接时不发起 `invoke_lcu` / `fetch_sgp_match_history`。
+
+## 4. 回归测试基线
+
+- `pnpm test`：69 项 Node 单元测试通过。
+- `cargo test --manifest-path src-tauri/Cargo.toml`：12 项默认 Rust 单元测试通过（2 项需外部环境的测试默认 ignored）。
+- `pnpm exec vue-tsc --noEmit` & `pnpm run build`：零错误通过。

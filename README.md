@@ -1,108 +1,141 @@
-# LOL Helper（本地试验台）
+# LOL Helper（Local Test Lab / 本地试验台）
 
-面向 Windows 的 League Client 桌面辅助工具，提供召唤师与对局查询、历史战绩分析，以及游戏内最近对局信息。桌面应用由 Tauri 2、Vue 3、TypeScript 和 Rust 构建；应用显示名称为 **Local Test Lab（本地试验台）**。
+面向 Windows 的 League Client 桌面辅助与离线复盘工具，基于 **Tauri 2 + Rust + Vue 3 + TypeScript + PostgreSQL** 构建。提供本机 LCU/SGP 战绩查询、跨场次历史分析、组队关系启发式推断，以及可独立运行的十人全景复盘面板。
 
-[下载最新版本](https://github.com/ttf248/lol-helper/releases/latest) · [查看项目源码](https://github.com/ttf248/lol-helper)
+[下载最新版本](https://github.com/ttf248/lol-helper/releases/latest) · [查看源码](https://github.com/ttf248/lol-helper) · [文档目录](docs/)
 
-项目目前以本机功能验证为主。英雄联盟客户端的本地接口（LCU）和区域战绩接口（SGP）可能变化，部分功能会受其影响。
+> 本项目依赖 League Client 本机接口（LCU）与区域战绩服务（SGP），二者均不属于 Riot 公共开发者 API，客户端升级可能导致字段或路径变化。
 
-## 功能
+## 核心功能演示
 
-- 连接本机 League Client，查询当前账号及同大区召唤师的资料、段位和对局。
-- 查看对局列表、双方玩家与单局数据，并按最近 20、50、100 或最多 500 场回顾胜率趋势、常用英雄和位置表现。
-- 在最近对局窗口查看玩家信息、英雄与位置统计、同队关系图，并根据历史对局推断常见队友组合。组队关系是启发式分析，不是游戏客户端提供的官方组队信息。
-- 监听 League Client 和游戏流程，并可设置窗口贴边跟随。
+> 以下动态 GIF 均由 `python scripts/capture-readme-gifs.py` 基于生产构建与匿名离线 IPC 样本自动录制。
 
-## 下载和运行
+### 1. 离线档案、对局详情与队友视角切换
 
-1. 从 [GitHub Releases](https://github.com/ttf248/lol-helper/releases/latest) 下载 Windows 安装包：`.msi` 或 NSIS 安装程序 `.exe`。
-2. 安装后启动应用。程序需要管理员权限读取 League Client 的启动参数，Windows 会显示 UAC 提示。
-3. 启动并登录 League Client 后使用召唤师搜索和对局查询。
+首屏优先从本地 PostgreSQL 恢复账号与最近对局；点击任意对局切换详情，搜索本地历史玩家即可切换视角查看红/蓝方数据并随时“返回本人”。
 
-本项目当前只构建 **Windows x64** 版本。查询需要网络连接，以访问 Riot 区域战绩服务和英雄静态资源；项目不使用 Riot Developer Portal 的 API Key。
+![主界面与对局详情动态演示](docs/assets/match-details.gif)
 
-### 本地战绩缓存
+### 2. 历史分析与趋势抽屉
 
-历史缓存和跨场次分析使用本机 PostgreSQL。当前版本默认连接 `127.0.0.1:5432`，数据库名 `lol`，用户名 `lol`，密码 `helper`。请先安装并启动 PostgreSQL，并创建对应用户和数据库；应用连接后会自动创建和迁移所需表结构。
+按模式（排位、匹配、大乱斗、海克斯大乱斗等）回顾胜率趋势、连胜/连败、常用英雄、位置分布与胜负差异洞察；点击趋势点可直接拉出单局详情抽屉。
 
-可在 PostgreSQL 的 `postgres` 数据库中执行以下命令创建首次使用的账号和数据库：
+![历史分析与趋势抽屉动态演示](docs/assets/history-analytics.gif)
+
+### 3. 设置抽屉与亮暗主题即时切换
+
+集中管理数据库连接状态与重连、本地图片缓存清理、窗口跟随策略以及亮暗主题即时切换（跨窗口同步 `theme_changed`）。
+
+![设置抽屉与亮暗主题切换动态演示](docs/assets/theme-settings.gif)
+
+### 4. 全景分析 / 复盘对局面板与关系图
+
+支持实时对局与历史 `replayGameId` 离线复盘：展示十人阵容、近期战绩卡片、疑似开黑组合、展开 20 场历史记录，并通过 SVG 历史对局关系图直观查看同队/交手连线。
+
+![全景分析与关系图动态演示](docs/assets/panoramic-replay.gif)
+
+## 功能特性
+
+- **LCU / SGP 双源查询**：单宿主 `LcuConnectionManager` 管理会话与重连代数，优先查询 LCU，缺失时自动通过区域 SGP 补全完整 10 人阵容。
+- **PostgreSQL 离线真值库**：单事务 `jsonb_to_recordset` 批量写入并防止低质量摘要覆盖高质量字段；断网或未登录客户端时仍可搜索本地玩家、翻阅分页战绩与复盘历史对局。
+- **双通道组队关系分析**：结合“近期窗口（当前对局 + 最近 4 场）”与“历史共享证据”，分离关系强度（时间衰减 + 连续前缀 + 窗口占比 + 最小成员频次）与证据强度，胜负与举报信息独立叠加。
+- **跨窗口一致体验**：主窗口、查询/分析工作区与全景复盘面板共享 `src/shared/` 设计令牌、数据契约与 `MatchBoardPanel` 内核。
+
+## 快速开始
+
+### 1. 安装应用
+
+从 [GitHub Releases](https://github.com/ttf248/lol-helper/releases/latest) 下载 Windows x64 安装包（`.msi` 或 NSIS `.exe`）。应用需要管理员权限以读取 `LeagueClientUx.exe` 的启动参数，启动时会弹出 UAC 提示。
+
+### 2. 配置 PostgreSQL 缓存
+
+应用按以下顺序读取数据库连接串：
+
+1. 环境变量 `FRANK_DATABASE_URL`
+2. 配置文件 `%APPDATA%\local-test-lab\db.json` 中的 `databaseUrl` 或 `url` 字段
+
+首次使用可在 PostgreSQL 中创建账号和数据库：
 
 ```sql
 CREATE ROLE lol LOGIN PASSWORD 'helper';
 CREATE DATABASE lol OWNER lol;
 ```
 
-如果该本地数据库不可用，缓存和依赖缓存的历史分析无法正常使用；召唤师和战绩接口本身仍需要已登录的 League Client。
+应用连接后会自动建表并迁移至 **Schema v6**。若连接失败，可在设置抽屉查看原因并在修正配置后点击**重连数据库**（新连接验证通过前不会替换当前健康连接池）。
 
-## 从源码运行
+## 从源码开发与构建
 
 ### 环境要求
 
 - Windows 10/11 x64
-- Node.js 22 和 pnpm 9（仓库使用 `pnpm@9.15.9`）
-- Rust stable，MSVC 工具链
-- Visual Studio C++ Build Tools 和 Windows SDK
+- Node.js 22、pnpm 9（仓库锁定 `pnpm@9.15.9`）
+- Rust stable（MSVC 工具链）、Visual Studio C++ Build Tools、Windows SDK
 - WebView2 Runtime
-- 若要生成 Windows 安装包：WiX Toolset 3 和 NSIS
+- 打包所需：WiX Toolset 3 与 NSIS
+- 可选（自动化验收与录制 GIF）：Python 3.10+、Playwright、Pillow、Microsoft Edge
 
-### 开发模式
-
-```powershell
-git clone https://github.com/ttf248/lol-helper.git
-cd lol-helper
-pnpm install --frozen-lockfile
-pnpm run tauri dev
-```
-
-Tauri 开发模式也会请求管理员权限。单独运行 `pnpm dev` 只能预览前端页面，不能使用 LCU、Rust 后端或桌面窗口功能。
-
-### 构建安装包
+### 常用命令
 
 ```powershell
-pnpm run tauri build
+pnpm install --frozen-lockfile   # 安装依赖
+pnpm run tauri dev               # 启动桌面端开发模式（会自动请求 UAC）
+pnpm test                        # 运行 Node 单元测试
+pnpm exec vue-tsc --noEmit       # 全量 TypeScript 类型检查
+pnpm run build                   # 构建前端生产产物
+cargo test --manifest-path src-tauri/Cargo.toml  # 运行 Rust 单元测试
+pnpm run bench:party             # 组队分析基准测试
+python scripts/verify-desktop-ui.py       # Edge 离线 UI 端到端验收
+python scripts/capture-readme-gifs.py     # 重新录制 README 动态 GIF 截图
+pnpm run tauri build             # 打包 Windows .msi / NSIS 安装包
 ```
 
-Windows 安装包输出在 `src-tauri/target/release/bundle/` 下的 `msi` 和 `nsis` 目录。该命令会先构建前端，再编译 Rust 宿主并打包桌面应用。
+> 单独运行 `pnpm dev` 仅启动前端页面，不含 Rust 宿主、LCU 通信与数据库能力。
 
-## 自动发布 GitHub Release
+## 项目结构
 
-工作流位于 [`.github/workflows/release.yml`](.github/workflows/release.yml)。向 GitHub 推送与应用版本一致的 `v*` 标签后，GitHub Actions 会构建 Windows x64 安装包并创建已发布的 Release。工作流使用 GitHub 自动生成的 `GITHUB_TOKEN`，无需另行保存个人访问令牌。
+```text
+src/
+├─ background/    隐藏后台协调页面（客户端监听、游戏流程、托盘与窗口创建）
+├─ lcu/           LCU / SGP REST 接口封装
+├─ main/          主窗口与分组设置抽屉
+├─ queryMatch/    召唤师搜索、战绩分页、单局详情与历史分析（含 analytics/ 子组件）
+├─ recentMatch/   全景战绩分析 / 实时与离线复盘面板、组队关系分析引擎
+├─ shared/        跨窗口共享层（tokens、types、services/db、domain、MatchBoardPanel）
+└─ utils/         LCU 状态、日志桥接、LRU、资源 URL 与导航工具
+src-tauri/src/
+├─ database/      PostgreSQL 连接池、v6 迁移、批量 upsert、历史/详情/分析查询
+├─ lcu/           LcuConnectionManager、WebSocket 监听与全局热键
+├─ shaco/         LCU REST/WS 与 Live Client Data 客户端
+├─ asset_cache.rs 本地图片协议 asset-cache://（上限 256 MiB）
+└─ observability/ tracing 日志落地与脱敏
+docs/             架构、数据流、算法、协议、日志与验收文档
+scripts/          构建、基准测试、UI 验收与 GIF 录制脚本
+tests/            Node 单元测试与匿名 IPC fixtures
+```
 
-发布前确保 `package.json` 与 `src-tauri/tauri.conf.json` 中的版本号一致，然后在该版本提交上创建并推送标签。例如当前版本为 `3.27.1615`：
+## 文档导航
+
+| 文档 | 内容 |
+| --- | --- |
+| [架构说明](docs/architecture.md) | 进程与窗口模型、Rust 宿主职责、分层与启动生命周期 |
+| [数据流说明](docs/data-flow.md) | 身份解析、增量同步、单局详情组装、缓存与失效机制 |
+| [组队关系分析](docs/party-analysis.md) | 双通道判定口径、评分公式、缓存约束与验证指标 |
+| [协议与接口](docs/protocols.md) | LCU、SGP、Live Client Data、`asset-cache://` 与外部服务边界 |
+| [桌面接口契约](docs/desktop-contracts.md) | Tauri commands 清单、跨窗口事件与回归基线 |
+| [历史分析路线图](docs/history-analysis-roadmap.md) | 统一事实口径、页面职责与后续规划 |
+| [历史查询优化](docs/history-query-optimization.md) | 并发去重、revision 防竞态、SQL 优化与当前边界 |
+| [日志规范](docs/logging-spec.md) | 文件滚动、单行格式、Tag 表、脱敏规则与排查命令 |
+| [架构验收记录](docs/architecture-validation.md) | 索引实验、端到端验证、启动基准与复验命令 |
+
+## 自动发布
+
+工作流位于 [`.github/workflows/release.yml`](.github/workflows/release.yml)。确保 `package.json` 与 `src-tauri/tauri.conf.json` 版本号一致后推送 `v*` 标签，GitHub Actions 会自动构建 Windows x64 安装包并发布 Release：
 
 ```powershell
 git tag v3.27.1615
 git push https://github.com/ttf248/lol-helper.git v3.27.1615
 ```
 
-Release 页面：<https://github.com/ttf248/lol-helper/releases>
-
-## 项目结构
-
-```text
-src/
-├─ background/    客户端监听、游戏流程和窗口协调
-├─ lcu/           LCU、SGP 数据请求
-├─ main/          主界面
-├─ queryMatch/    召唤师查询、对局详情和历史分析
-└─ recentMatch/   最近对局与同队关系分析
-src-tauri/
-└─ src/           Tauri/Rust 宿主、LCU 通信和 PostgreSQL 缓存
-docs/              架构、数据流、协议和分析说明
-```
-
-更多维护文档见 [`docs/`](docs/)。
-
-## 数据来源
-
-应用从本机 League Client 读取 LCU 连接信息，通过本机接口获取召唤师资料、对局和游戏流程；战绩查询也会访问 Riot 区域 SGP 服务。历史数据保存在本机 PostgreSQL。英雄图像等静态资源，以及辅助分析使用的举报/黑名单标记，可能来自外部服务。详细说明见[协议与接口文档](docs/protocols.md)。
-
-## 技术栈
-
-- 桌面端：Tauri 2、Rust
-- 界面：Vue 3、TypeScript、Vite、Naive UI、Tailwind CSS
-- 本地历史缓存：PostgreSQL
-
 ## 许可
 
-本项目使用 [MIT License](LICENSE)。
+本项目采用 [MIT License](LICENSE)。
